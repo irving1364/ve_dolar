@@ -204,7 +204,7 @@ export default function LandingPage() {
               },
               {
                 title: "Señales de trading",
-                desc: "Comparamos el precio actual contra el promedio de 48 horas y te decimos cuándo comprar o vender.",
+                desc: "Comparamos el precio actual contra el promedio de 24 horas y te decimos cuándo comprar o vender.",
               },
               {
                 title: "Asesoría con IA",

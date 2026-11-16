@@ -2,6 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
 import { getEnabledExchanges } from "@/lib/exchanges";
 import { auth } from "@/auth";
+import { loadMarketStats } from "@/lib/market-data";
+import { evaluateSignal, resolveThresholds, SIGNAL_WINDOW_HOURS } from "@/lib/signals";
 
 export const dynamic = "force-dynamic";
 
@@ -65,7 +67,7 @@ export async function GET(request: NextRequest) {
     tradesTotal,
   ] = await Promise.all([
     prisma.rate.findMany({
-      where: { source: "paralelo", exchange: "binance", fetchedAt: { gte: since } },
+      where: { source: "paralelo", exchange: "binance", price: { gt: 0 }, fetchedAt: { gte: since } },
       orderBy: { fetchedAt: "desc" },
       take,
       select: { price: true, buyVolume: true, sellVolume: true, fetchedAt: true },
@@ -96,7 +98,7 @@ export async function GET(request: NextRequest) {
       where: { fetchedAt: { gte: since } },
     }),
     prisma.rate.findFirst({
-      where: { source: "paralelo", exchange: "binance" },
+      where: { source: "paralelo", exchange: "binance", price: { gt: 0 } },
       orderBy: { fetchedAt: "desc" },
       select: {
         price: true,
@@ -127,10 +129,22 @@ export async function GET(request: NextRequest) {
     userId ? prisma.trade.count({ where: { userId } }) : Promise.resolve(0),
   ]);
 
+  // Señal: mismo calculo que Telegram (promedio 24h) con los umbrales del usuario.
+  const [marketStats, userSettings] = await Promise.all([
+    loadMarketStats(),
+    userId
+      ? prisma.userSettings.findUnique({
+          where: { userId },
+          select: { buyPct: true, strongBuyPct: true, sellPct: true, strongSellPct: true },
+        })
+      : Promise.resolve(null),
+  ]);
+  const thresholds = resolveThresholds(userSettings);
+
   const exchangeHistoryArrays = await Promise.all(
     exchanges.map((exchange) =>
       prisma.rate.findMany({
-        where: { source: "paralelo", exchange, fetchedAt: { gte: since } },
+        where: { source: "paralelo", exchange, price: { gt: 0 }, fetchedAt: { gte: since } },
         orderBy: { fetchedAt: "desc" },
         take,
         select: { price: true, buyPrice: true, sellPrice: true, fetchedAt: true },
@@ -141,7 +155,7 @@ export async function GET(request: NextRequest) {
   const latestExchangeArrays = await Promise.all(
     exchanges.map((exchange) =>
       prisma.rate.findFirst({
-        where: { source: "paralelo", exchange },
+        where: { source: "paralelo", exchange, price: { gt: 0 } },
         orderBy: { fetchedAt: "desc" },
         select: {
           price: true,
@@ -216,6 +230,15 @@ export async function GET(request: NextRequest) {
     recordsPage,
     recordsPerPage,
     totalPages: Math.ceil(recentTotal / recordsPerPage),
+    signal: marketStats
+      ? {
+          level: evaluateSignal(marketStats, thresholds),
+          avgPrice: marketStats.avgPrice,
+          pctAboveAvg: marketStats.pctAboveAvg,
+          windowHours: SIGNAL_WINDOW_HOURS,
+          thresholds,
+        }
+      : null,
     latestMarket: latestParalelo
       ? {
           price: latestParalelo.price,

@@ -25,7 +25,7 @@ export default async function DashboardPage() {
   const [paraleloRecords, bcvRecords, recentRecords, latestParalelo] =
     await Promise.all([
       prisma.rate.findMany({
-        where: { source: "paralelo", exchange: "binance" },
+        where: { source: "paralelo", exchange: "binance", price: { gt: 0 } },
         orderBy: { fetchedAt: "desc" },
         take: 100,
         select: { price: true, fetchedAt: true },
@@ -42,7 +42,7 @@ export default async function DashboardPage() {
         select: { source: true, exchange: true, price: true, buyPrice: true, sellPrice: true, buyVolume: true, sellVolume: true, fetchedAt: true },
       }),
       prisma.rate.findFirst({
-        where: { source: "paralelo", exchange: "binance" },
+        where: { source: "paralelo", exchange: "binance", price: { gt: 0 } },
         orderBy: { fetchedAt: "desc" },
         select: { price: true, buyPrice: true, sellPrice: true, buyVolume: true, sellVolume: true },
       }),
@@ -51,7 +51,7 @@ export default async function DashboardPage() {
   const exchangeHistoryArrays = await Promise.all(
     exchanges.map((exchange) =>
       prisma.rate.findMany({
-        where: { source: "paralelo", exchange },
+        where: { source: "paralelo", exchange, price: { gt: 0 } },
         orderBy: { fetchedAt: "desc" },
         take: 100,
         select: { price: true, fetchedAt: true },
@@ -62,7 +62,7 @@ export default async function DashboardPage() {
   const latestExchangeArrays = await Promise.all(
     exchanges.map((exchange) =>
       prisma.rate.findFirst({
-        where: { source: "paralelo", exchange },
+        where: { source: "paralelo", exchange, price: { gt: 0 } },
         orderBy: { fetchedAt: "desc" },
         select: { price: true, buyPrice: true, sellPrice: true, buyVolume: true, sellVolume: true },
       })

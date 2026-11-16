@@ -11,6 +11,7 @@ export async function GET(): Promise<NextResponse> {
       where: {
         source: "paralelo",
         exchange: "binance",
+        price: { gt: 0 },
         fetchedAt: { gte: thirtyDaysAgo },
       },
       select: { price: true, buyVolume: true, sellVolume: true, fetchedAt: true },

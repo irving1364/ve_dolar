@@ -133,9 +133,9 @@ describe("mensajes de señal", () => {
 describe("buildDailySummaryMessage", () => {
   const base = {
     currentPrice: 850,
-    avg48h: 820,
-    max48h: 870,
-    min48h: 800,
+    avg24h: 820,
+    max24h: 870,
+    min24h: 800,
     pctVsAvg: 3.66,
     buyVolume: 5000,
     sellVolume: 6000,

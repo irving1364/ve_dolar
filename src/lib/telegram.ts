@@ -174,7 +174,7 @@ export function buildStableStatusMessage(
   return (
     `<b>⚖️ Mercado estable</b>\n\n` +
     `💰 Precio actual: <b>${stats.currentPrice.toFixed(2)} VES</b>\n` +
-    `📊 Precio promedio (48h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
+    `📊 Precio promedio (24h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
     `📈 Diferencia vs promedio: <b>${stats.pctAboveAvg >= 0 ? "+" : ""}${stats.pctAboveAvg.toFixed(2)}%</b>\n\n` +
     `Sin señal clara de compra o venta por ahora. Este es un aviso de estado (máximo uno por hora) para confirmar que el monitoreo sigue activo.\n\n` +
     `⏰ ${fmt.format(now)} VET` +
@@ -201,7 +201,7 @@ export function buildSellSignalMessage(
     return (
       `<b>🟢 SEÑAL FUERTE — VENDE USDT</b>\n\n` +
       `💰 Precio actual: <b>${stats.currentPrice.toFixed(2)} VES</b>\n` +
-      `📊 Precio promedio (48h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
+      `📊 Precio promedio (24h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
       `📈 Estás <b>${stats.pctAboveAvg.toFixed(2)}%</b> POR ENCIMA del promedio\n` +
       `🔺 Máximo reciente: <b>${stats.maxPrice.toFixed(2)} VES</b>\n` +
       `🔻 Mínimo reciente: <b>${stats.minPrice.toFixed(2)} VES</b>\n` +
@@ -209,7 +209,7 @@ export function buildSellSignalMessage(
       `💶 Mejor venta (tu recompra): <b>${stats.sellPrice.toFixed(2)} VES</b>\n` +
       `📈 Vol. demanda (compradores): <b>${stats.buyVolume.toFixed(0)} USDT</b>\n` +
       `📉 Vol. oferta (vendedores): <b>${stats.sellVolume.toFixed(0)} USDT</b>\n\n` +
-      `💡 El precio está alto vs el promedio de las últimas 48h. Hay buena demanda. ` +
+      `💡 El precio está alto vs el promedio de las últimas 24h. Hay buena demanda. ` +
       `Considera vender USDT ahora y recomprar cuando baje.\n\n` +
       `🎯 Posible recompra objetivo: <b>${(stats.avgPrice * 0.98).toFixed(2)}</b> - <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
       `⏰ ${fmt.format(now)} VET` +
@@ -220,7 +220,7 @@ export function buildSellSignalMessage(
   return (
     `<b>✅ SEÑAL — VENDE USDT</b>\n\n` +
     `💰 Precio actual: <b>${stats.currentPrice.toFixed(2)} VES</b>\n` +
-    `📊 Precio promedio (48h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
+    `📊 Precio promedio (24h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
     `📈 Estás <b>${stats.pctAboveAvg.toFixed(2)}%</b> arriba del promedio\n` +
     `💵 Mejor compra: <b>${stats.buyPrice.toFixed(2)} VES</b>\n` +
     `📈 Vol. demanda: <b>${stats.buyVolume.toFixed(0)} USDT</b>\n` +
@@ -250,7 +250,7 @@ export function buildBuySignalMessage(
     return (
       `<b>🟣 SEÑAL — COMPRA USDT</b>\n\n` +
       `💰 Precio actual: <b>${stats.currentPrice.toFixed(2)} VES</b>\n` +
-      `📊 Precio promedio (48h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
+      `📊 Precio promedio (24h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
       `📉 Estás <b>${Math.abs(stats.pctAboveAvg).toFixed(2)}%</b> POR DEBAJO del promedio\n` +
       `🔻 Mínimo reciente: <b>${stats.minPrice.toFixed(2)} VES</b>\n` +
       `🔺 Máximo reciente: <b>${stats.maxPrice.toFixed(2)} VES</b>\n` +
@@ -258,7 +258,7 @@ export function buildBuySignalMessage(
       `💵 Mejor compra (tu venta futura): <b>${stats.buyPrice.toFixed(2)} VES</b>\n` +
       `📉 Vol. oferta (vendedores): <b>${stats.sellVolume.toFixed(0)} USDT</b>\n` +
       `📈 Vol. demanda (compradores): <b>${stats.buyVolume.toFixed(0)} USDT</b>\n\n` +
-      `💡 El precio está bajo vs el promedio de las últimas 48h. Hay buena oferta. ` +
+      `💡 El precio está bajo vs el promedio de las últimas 24h. Hay buena oferta. ` +
       `Considera comprar USDT ahora y vender cuando suba.\n\n` +
       `🎯 Posible venta objetivo: <b>${stats.avgPrice.toFixed(2)}</b> - <b>${(stats.avgPrice * 1.02).toFixed(2)} VES</b>\n` +
       `⏰ ${fmt.format(now)} VET` +
@@ -269,7 +269,7 @@ export function buildBuySignalMessage(
   return (
     `<b>✅ SEÑAL — COMPRA USDT</b>\n\n` +
     `💰 Precio actual: <b>${stats.currentPrice.toFixed(2)} VES</b>\n` +
-    `📊 Precio promedio (48h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
+    `📊 Precio promedio (24h): <b>${stats.avgPrice.toFixed(2)} VES</b>\n` +
     `📉 Estás <b>${Math.abs(stats.pctAboveAvg).toFixed(2)}%</b> abajo del promedio\n` +
     `💶 Mejor venta: <b>${stats.sellPrice.toFixed(2)} VES</b>\n` +
     `📉 Vol. oferta: <b>${stats.sellVolume.toFixed(0)} USDT</b>\n` +
@@ -282,9 +282,9 @@ export function buildBuySignalMessage(
 
 export interface DailySummaryParams {
   currentPrice: number;
-  avg48h: number;
-  max48h: number;
-  min48h: number;
+  avg24h: number;
+  max24h: number;
+  min24h: number;
   pctVsAvg: number;
   buyVolume: number;
   sellVolume: number;
@@ -309,8 +309,8 @@ export function buildDailySummaryMessage(params: DailySummaryParams): string {
     params.bcvPrice
       ? `🏛️ BCV: <b>${fmtNum(params.bcvPrice)} VES</b>`
       : null,
-    `📊 Prom. 48h: <b>${fmtNum(params.avg48h)} VES</b> (${params.pctVsAvg >= 0 ? "+" : ""}${params.pctVsAvg.toFixed(2)}%)`,
-    `🔺 Máx 48h: <b>${fmtNum(params.max48h)} VES</b> | 🔻 Mín: <b>${fmtNum(params.min48h)} VES</b>`,
+    `📊 Prom. 24h: <b>${fmtNum(params.avg24h)} VES</b> (${params.pctVsAvg >= 0 ? "+" : ""}${params.pctVsAvg.toFixed(2)}%)`,
+    `🔺 Máx 24h: <b>${fmtNum(params.max24h)} VES</b> | 🔻 Mín: <b>${fmtNum(params.min24h)} VES</b>`,
     "",
     `💵 Mejor compra: <b>${params.buyPrice ? fmtNum(params.buyPrice) + " VES" : "—"}</b>`,
     `💶 Mejor venta: <b>${params.sellPrice ? fmtNum(params.sellPrice) + " VES" : "—"}</b>`,

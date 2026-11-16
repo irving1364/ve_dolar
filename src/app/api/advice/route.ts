@@ -3,19 +3,24 @@ import { auth } from "@/auth";
 import OpenAI from "openai";
 import { prisma } from "@/lib/prisma";
 import { isRateLimited } from "@/lib/rate-limit";
+import { SIGNAL_WINDOW_MS } from "@/lib/signals";
 
 const ADVICE_RATE_LIMIT_MS = 10_000;
 
 async function getMarketContext() {
   const [records, latest, bcvLatest] = await Promise.all([
     prisma.rate.findMany({
-      where: { source: "paralelo", exchange: "binance" },
+      where: {
+        source: "paralelo",
+        exchange: "binance",
+        price: { gt: 0 },
+        fetchedAt: { gte: new Date(Date.now() - SIGNAL_WINDOW_MS) },
+      },
       orderBy: { fetchedAt: "desc" },
-      take: 96,
       select: { price: true, fetchedAt: true },
     }),
     prisma.rate.findFirst({
-      where: { source: "paralelo", exchange: "binance" },
+      where: { source: "paralelo", exchange: "binance", price: { gt: 0 } },
       orderBy: { fetchedAt: "desc" },
       select: {
         price: true,
@@ -41,7 +46,10 @@ async function getMarketContext() {
     }).format(now)
   );
 
+  // El cron guarda un registro cada 5 min: para el prompt basta uno cada 30.
+  const sampleStep = Math.max(1, Math.round(records.length / 48));
   const historyData = records
+    .filter((_, i) => i % sampleStep === 0)
     .map(
       (r) =>
         `${r.fetchedAt.toISOString().slice(0, 16)} → ${r.price.toFixed(2)} VES`
@@ -118,7 +126,7 @@ function buildSellPrompt(ctx: Awaited<ReturnType<typeof getMarketContext>>): str
 CONTEXTO DEL MERCADO:
 ${ctx.marketDataParts.join("\n\n")}
 
-📈 ESTADÍSTICAS DE PRECIO (últimas ~48hs):
+📈 ESTADÍSTICAS DE PRECIO (últimas 24h):
 • Precio actual: ${ctx.latest?.price.toFixed(2) ?? "?"} VES
 • Promedio histórico: ${avgPrice.toFixed(2)} VES
 • Máximo reciente: ${maxPrice.toFixed(2)} VES
@@ -160,7 +168,7 @@ function buildBuyPrompt(ctx: Awaited<ReturnType<typeof getMarketContext>>): stri
 CONTEXTO DEL MERCADO:
 ${ctx.marketDataParts.join("\n\n")}
 
-📈 ESTADÍSTICAS DE PRECIO (últimas ~48hs):
+📈 ESTADÍSTICAS DE PRECIO (últimas 24h):
 • Precio actual: ${ctx.latest?.price.toFixed(2) ?? "?"} VES
 • Promedio histórico: ${avgPrice.toFixed(2)} VES
 • Máximo reciente: ${maxPrice.toFixed(2)} VES
@@ -215,7 +223,7 @@ Contexto del mercado:
 CONTEXTO DEL MERCADO:
 ${ctx.marketDataParts.join("\n\n")}
 
-Historial reciente de la tasa paralela (últimas ~48 horas, cada 30 min):
+Historial reciente de la tasa paralela (últimas 24 horas, cada ~30 min):
 ${ctx.historyData}
 
 TRADES ACTIVOS DEL USUARIO:

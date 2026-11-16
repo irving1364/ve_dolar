@@ -64,6 +64,14 @@ model UserSettings {
   linkCode          String?   @unique
   linkCodeExpiresAt DateTime?
   lastStableNotifiedAt DateTime?
+  // Umbrales de señal del usuario: % de distancia al promedio de 24h.
+  buyPct            Float     @default(0.5)
+  strongBuyPct      Float     @default(1.0)
+  sellPct           Float     @default(1.0)
+  strongSellPct     Float     @default(1.5)
+  // Ultima señal avisada por Telegram, para no repetirla en cada corrida.
+  lastSignalLevel   String?
+  lastSignalAt      DateTime?
   updatedAt         DateTime  @updatedAt
 }
 

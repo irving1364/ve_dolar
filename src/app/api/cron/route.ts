@@ -18,13 +18,17 @@ import {
   buildDailySummaryMessage,
 } from "@/lib/telegram";
 import { computeBestHours } from "@/lib/analysis";
+import type { BestHours } from "@/lib/analysis";
+import type { MarketStats } from "@/lib/telegram";
+import { loadMarketStats } from "@/lib/market-data";
 import { fetchTodayAperturas } from "@/lib/aperturas";
 import { fetchTodayVemiAperturas } from "@/lib/vemi";
 import { fetchIntervencionRate } from "@/lib/hdavzla";
 import {
-  computeMarketStats,
   evaluateSignal,
   dailySignalLabel,
+  resolveThresholds,
+  shouldNotifySignal,
 } from "@/lib/signals";
 
 const DOLARFLOW_URLS = {
@@ -110,26 +114,24 @@ async function evaluatePriceAlertsForUser(
   }
 }
 
-async function evaluateSignalForUser(
-  userId: string,
-  chatId: string
-): Promise<void> {
-  const [latestParalelo, history, bestHours] = await Promise.all([
-    prisma.rate.findFirst({
-      where: { source: "paralelo", exchange: "binance" },
-      orderBy: { fetchedAt: "desc" },
-    }),
-    prisma.rate.findMany({
-      where: { source: "paralelo", exchange: "binance" },
-      orderBy: { fetchedAt: "desc" },
-      take: 96,
-      select: { price: true },
-    }),
+/** Tiempo maximo que se reutiliza la ultima referencia valida si la fuente falla. */
+const REFERENCE_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+
+interface MarketContext {
+  stats: MarketStats;
+  bestHours: BestHours | null;
+}
+
+/** Estadisticas y mejores horas: iguales para todos los usuarios, se cargan una vez. */
+async function loadMarketContext(): Promise<MarketContext | null> {
+  const [stats, bestHours] = await Promise.all([
+    loadMarketStats(),
     prisma.rate
       .findMany({
         where: {
           source: "paralelo",
           exchange: "binance",
+          price: { gt: 0 },
           fetchedAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
         },
         select: { price: true, buyVolume: true, sellVolume: true, fetchedAt: true },
@@ -138,24 +140,47 @@ async function evaluateSignalForUser(
       .then(computeBestHours),
   ]);
 
-  const stats = computeMarketStats(latestParalelo, history);
-  if (!stats) return;
+  if (!stats) return null;
+  return { stats, bestHours };
+}
 
-  const level = evaluateSignal(stats);
+type UserSignalSettings = {
+  userId: string;
+  buyPct: number;
+  strongBuyPct: number;
+  sellPct: number;
+  strongSellPct: number;
+  lastSignalLevel: string | null;
+  lastSignalAt: Date | null;
+  lastStableNotifiedAt: Date | null;
+};
+
+async function evaluateSignalForUser(
+  settings: UserSignalSettings,
+  chatId: string,
+  market: MarketContext
+): Promise<void> {
+  const { stats, bestHours } = market;
+  const level = evaluateSignal(stats, resolveThresholds(settings));
   const now = new Date();
   const bestHoursSection = buildBestHoursSection(bestHours);
 
   if (!level) {
-    const settings = await prisma.userSettings.findUnique({ where: { userId } });
-    const lastNotified = settings?.lastStableNotifiedAt;
+    const lastNotified = settings.lastStableNotifiedAt;
     const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
     if (lastNotified && lastNotified > hourAgo) return;
 
     await sendTelegram(chatId, buildStableStatusMessage(stats, now, bestHoursSection));
     await prisma.userSettings.update({
-      where: { userId },
+      where: { userId: settings.userId },
       data: { lastStableNotifiedAt: now },
     });
+    return;
+  }
+
+  // La misma señal no se reenvia en cada corrida: solo al aparecer, al cambiar
+  // de direccion, al pasar a fuerte o pasado el tiempo de repeticion.
+  if (!shouldNotifySignal(level, settings.lastSignalLevel, settings.lastSignalAt, now)) {
     return;
   }
 
@@ -177,12 +202,17 @@ async function evaluateSignalForUser(
   }
 
   await sendTelegram(chatId, msg);
+  await prisma.userSettings.update({
+    where: { userId: settings.userId },
+    data: { lastSignalLevel: level, lastSignalAt: now },
+  });
 }
 
 async function sendDailySummaryToUser(
-  userId: string,
+  settings: UserSignalSettings,
   chatId: string,
-  exchangeDepths: ExchangeDepth[]
+  exchangeDepths: ExchangeDepth[],
+  market: MarketContext
 ): Promise<void> {
   const now = new Date();
   const vetHour = parseInt(
@@ -209,45 +239,20 @@ async function sendDailySummaryToUser(
     year: "numeric",
   });
 
-  const [latestParalelo, latestBcv, history, bestHours] = await Promise.all([
-    prisma.rate.findFirst({
-      where: { source: "paralelo", exchange: "binance" },
-      orderBy: { fetchedAt: "desc" },
-    }),
-    prisma.rate.findFirst({
-      where: { source: "bcv" },
-      orderBy: { fetchedAt: "desc" },
-    }),
-    prisma.rate.findMany({
-      where: { source: "paralelo", exchange: "binance" },
-      orderBy: { fetchedAt: "desc" },
-      take: 96,
-      select: { price: true, fetchedAt: true },
-    }),
-    prisma.rate
-      .findMany({
-        where: {
-          source: "paralelo",
-          exchange: "binance",
-          fetchedAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
-        },
-        select: { price: true, buyVolume: true, sellVolume: true, fetchedAt: true },
-        orderBy: { fetchedAt: "asc" },
-      })
-      .then(computeBestHours),
-  ]);
+  const latestBcv = await prisma.rate.findFirst({
+    where: { source: "bcv" },
+    orderBy: { fetchedAt: "desc" },
+  });
 
-  const stats = computeMarketStats(latestParalelo, history);
-  if (!stats) return;
-
+  const { stats, bestHours } = market;
   const bcvPrice = latestBcv?.price ?? null;
   const exchangeSection = buildExchangeComparisonSection(exchangeDepths);
 
   const msg = buildDailySummaryMessage({
     currentPrice: stats.currentPrice,
-    avg48h: stats.avgPrice,
-    max48h: stats.maxPrice,
-    min48h: stats.minPrice,
+    avg24h: stats.avgPrice,
+    max24h: stats.maxPrice,
+    min24h: stats.minPrice,
     pctVsAvg: stats.pctAboveAvg,
     buyVolume: stats.buyVolume,
     sellVolume: stats.sellVolume,
@@ -255,7 +260,7 @@ async function sendDailySummaryToUser(
     buyPrice: stats.buyPrice || null,
     sellPrice: stats.sellPrice || null,
     bcvPrice,
-    dailySignal: dailySignalLabel(stats),
+    dailySignal: dailySignalLabel(stats, resolveThresholds(settings)),
     bestHoursSection: buildBestHoursSection(bestHours),
     exchangeSection,
     dateLabel: fmtDate.format(now).toUpperCase() + " VET",
@@ -308,6 +313,25 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     results.push({ source: "paralelo", status: "error" });
   }
 
+  // Si la referencia fallo, se reutiliza la ultima valida reciente. Nunca se
+  // guarda un precio en 0: distorsiona el promedio y dispara señales falsas.
+  let binancePrice = referencePrice;
+  if (!(binancePrice > 0)) {
+    const lastValid = await prisma.rate
+      .findFirst({
+        where: {
+          source: "paralelo",
+          exchange: "binance",
+          price: { gt: 0 },
+          fetchedAt: { gte: new Date(Date.now() - REFERENCE_MAX_AGE_MS) },
+        },
+        orderBy: { fetchedAt: "desc" },
+        select: { price: true },
+      })
+      .catch(() => null);
+    binancePrice = lastValid?.price ?? 0;
+  }
+
   const enabledExchanges = getEnabledExchanges();
   for (const exchange of enabledExchanges) {
     try {
@@ -316,13 +340,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       if (!validateDepth(depth, ref)) {
         throw new Error(`Depth inválida para ${exchange}`);
       }
+      if (exchange === "binance" && !(binancePrice > 0)) {
+        throw new Error("Sin precio de referencia valido para binance");
+      }
 
       await prisma.rate.create({
         data: {
           source: "paralelo",
           exchange,
           // Binance conserva el precio de referencia (dolarflow) como siempre.
-          price: exchange === "binance" ? referencePrice : depth.avgPrice,
+          price: exchange === "binance" ? binancePrice : depth.avgPrice,
           buyPrice: depth.buyPrice,
           sellPrice: depth.sellPrice,
           buyVolume: depth.buyVolume,
@@ -419,10 +446,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           telegramChatId: { not: null },
           notifications: true,
         },
-        select: {
-          userId: true,
-          telegramChatId: true,
-        },
+      });
+
+      const market = await loadMarketContext().catch((err) => {
+        console.warn("Market stats failed:", err);
+        return null;
       });
 
       for (const userSettings of usersWithTelegram) {
@@ -453,7 +481,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         }
 
         try {
-          await evaluateSignalForUser(userSettings.userId, chatId);
+          if (market) await evaluateSignalForUser(userSettings, chatId, market);
         } catch {
           console.warn(
             `Signal evaluation failed for user ${userSettings.userId}`
@@ -461,11 +489,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         }
 
         try {
-          await sendDailySummaryToUser(
-            userSettings.userId,
-            chatId,
-            exchangeDepths
-          );
+          if (market) {
+            await sendDailySummaryToUser(
+              userSettings,
+              chatId,
+              exchangeDepths,
+              market
+            );
+          }
         } catch {
           console.warn(
             `Daily summary failed for user ${userSettings.userId}`

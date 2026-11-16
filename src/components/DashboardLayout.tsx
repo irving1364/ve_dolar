@@ -6,7 +6,7 @@ import { useSession, signIn } from "next-auth/react";
 import { useTheme } from "./ThemeProvider";
 import UserMenu from "./UserMenu";
 import SettingsView from "./SettingsView";
-import { computeMarketStats, evaluateSignal } from "@/lib/signals";
+import type { SignalLevel, SignalThresholds } from "@/lib/signals";
 import {
   LineChart,
   Line,
@@ -96,7 +96,17 @@ interface DashboardLayoutProps {
   isAuthenticated: boolean;
 }
 
+/** Señal calculada en el servidor: promedio de 24h y umbrales del usuario. */
+interface SignalInfo {
+  level: SignalLevel;
+  avgPrice: number;
+  pctAboveAvg: number;
+  windowHours: number;
+  thresholds: SignalThresholds;
+}
+
 interface RatesResponse {
+  signal: SignalInfo | null;
   paraleloHistory: RatePoint[];
   bcvHistory: RatePoint[];
   exchangeHistory: Record<string, RatePoint[]>;
@@ -283,6 +293,7 @@ function ThemeToggleButton() {
 // ── Market View ──
 function MarketView({
   latestMarket,
+  signalInfo,
   paraleloHistory,
   exchangeHistory,
   latestExchanges,
@@ -295,6 +306,7 @@ function MarketView({
   recentRecords,
 }: {
   latestMarket: MarketSnapshot | null;
+  signalInfo: SignalInfo | null;
   paraleloHistory: RatePoint[];
   exchangeHistory: Record<string, RatePoint[]>;
   latestExchanges: (ExchangeSnapshot | null)[];
@@ -319,27 +331,25 @@ function MarketView({
         : "bajando"
       : null;
 
-  const avgParaleloPrice =
-    paraleloHistory.length > 0
-      ? paraleloHistory.reduce((s, p) => s + p.price, 0) / paraleloHistory.length
-      : 0;
+  // La señal llega calculada del servidor (mismo promedio de 24h y mismos
+  // umbrales del usuario que usa Telegram), así nunca quedan desincronizados.
+  const windowLabel = `${signalInfo?.windowHours ?? 24}h`;
+  const avgParaleloPrice = signalInfo?.avgPrice ?? 0;
+  const pctVsAvg = signalInfo?.pctAboveAvg ?? null;
+  const fmtPct = (n: number) => `${Number(n.toFixed(2)).toString().replace(".", ",")}%`;
 
-  // Mismos umbrales que el cron/Telegram (src/lib/signals.ts) para que la web y las
-  // notificaciones nunca queden desincronizadas.
-  const marketStats = latestMarket ? computeMarketStats(latestMarket, paraleloHistory) : null;
-  const signalLevel = marketStats ? evaluateSignal(marketStats) : null;
-
-  let signal: { title: string; detail: string; tone: SignalTone } = { title: "Esperar", detail: "Sin señal clara", tone: "wait" };
-  if (marketStats) {
-    if (signalLevel === "strong_sell") signal = { title: "Vender USDT", detail: "Precio alto frente al promedio de 48h", tone: "sell" };
-    else if (signalLevel === "sell") signal = { title: "Vender", detail: "Precio por encima del promedio", tone: "sell" };
-    else if (signalLevel === "strong_buy") signal = { title: "Comprar USDT", detail: "Precio bajo frente al promedio de 48h", tone: "buy" };
-    else if (signalLevel === "buy") signal = { title: "Comprar", detail: "Precio por debajo del promedio", tone: "buy" };
-    else if (Math.abs(marketStats.pctAboveAvg) < 0.3) signal = { title: "Estable", detail: "Precio cerca del promedio de 48h", tone: "stable" };
-    else signal = { title: "Esperar", detail: "Sin señal clara todavía", tone: "wait" };
+  let signal: { title: string; detail: string; tone: SignalTone } = { title: "Esperar", detail: "Calculando señal…", tone: "wait" };
+  if (signalInfo) {
+    const t = signalInfo.thresholds;
+    const pct = signalInfo.pctAboveAvg;
+    if (signalInfo.level === "strong_sell") signal = { title: "Vender USDT", detail: `Precio ${fmtPct(pct)} sobre el promedio de ${windowLabel} (tu umbral fuerte: +${fmtPct(t.strongSellPct)})`, tone: "sell" };
+    else if (signalInfo.level === "sell") signal = { title: "Vender", detail: `Precio ${fmtPct(pct)} sobre el promedio de ${windowLabel} (tu umbral: +${fmtPct(t.sellPct)})`, tone: "sell" };
+    else if (signalInfo.level === "strong_buy") signal = { title: "Comprar USDT", detail: `Precio ${fmtPct(Math.abs(pct))} bajo el promedio de ${windowLabel} (tu umbral fuerte: −${fmtPct(t.strongBuyPct)})`, tone: "buy" };
+    else if (signalInfo.level === "buy") signal = { title: "Comprar", detail: `Precio ${fmtPct(Math.abs(pct))} bajo el promedio de ${windowLabel} (tu umbral: −${fmtPct(t.buyPct)})`, tone: "buy" };
+    else if (Math.abs(pct) < Math.min(t.buyPct, t.sellPct) / 2) signal = { title: "Estable", detail: `Precio cerca del promedio de ${windowLabel}`, tone: "stable" };
+    else signal = { title: "Esperar", detail: `Sin señal: compra desde −${fmtPct(t.buyPct)}, venta desde +${fmtPct(t.sellPct)}`, tone: "wait" };
   }
 
-  const pctVsAvg = marketStats?.pctAboveAvg ?? null;
   const chartHeight = paraleloHistory.length > 200 ? 400 : 300;
   const mergedChartData = mergeExchangeSeries(chartData, exchangeHistory);
   const extraExchanges = Object.keys(exchangeHistory).filter((k) => k !== "binance");
@@ -359,7 +369,7 @@ function MarketView({
               <p className="mt-3 text-sm text-brand-green/50">
                 {avgParaleloPrice > 0 ? (
                   <>
-                    Promedio 48h <span className="font-mono text-brand-green/70">{fmtNum(avgParaleloPrice)}</span>
+                    Promedio {windowLabel} <span className="font-mono text-brand-green/70">{fmtNum(avgParaleloPrice)}</span>
                     {pctVsAvg !== null && (
                       <span className={`ml-2 font-mono ${pctVsAvg > 0 ? "text-brand-up" : pctVsAvg < 0 ? "text-brand-down" : "text-brand-green/50"}`}>
                         {pctVsAvg > 0 ? "+" : ""}{pctVsAvg.toFixed(2)}%
@@ -912,6 +922,7 @@ export default function DashboardLayout({
   const [isFetching, setIsFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [latestMarket, setLatestMarket] = useState<MarketSnapshot | null>(initialMarket);
+  const [signalInfo, setSignalInfo] = useState<SignalInfo | null>(null);
   const [paraleloHistory, setParaleloHistory] = useState<RatePoint[]>(initialParalelo);
   const [exchangeHistory, setExchangeHistory] = useState<Record<string, RatePoint[]>>(initialExchangeHistory);
   const [latestExchanges, setLatestExchanges] = useState<(ExchangeSnapshot | null)[]>(initialLatestExchanges);
@@ -946,6 +957,7 @@ export default function DashboardLayout({
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data: RatesResponse = await res.json();
         setLatestMarket(data.latestMarket);
+        setSignalInfo(data.signal ?? null);
         setParaleloHistory(data.paraleloHistory);
         setExchangeHistory(data.exchangeHistory);
         setLatestExchanges(data.latestExchanges);
@@ -1228,6 +1240,7 @@ export default function DashboardLayout({
             {activeView === "market" && (
               <MarketView
                 latestMarket={latestMarket}
+                signalInfo={signalInfo}
                 paraleloHistory={paraleloHistory}
                 exchangeHistory={exchangeHistory}
                 latestExchanges={latestExchanges}
@@ -1350,7 +1363,7 @@ export default function DashboardLayout({
             )}
 
             {activeView === "settings" && (
-              <SettingsView />
+              <SettingsView onThresholdsSaved={() => fetchRates(timeRange, recordsPage, tradesPage)} />
             )}
             </motion.div>
           </div>
