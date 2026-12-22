@@ -334,3 +334,35 @@ export function buildDailySummaryMessage(params: DailySummaryParams): string {
 
   return lines.join("\n");
 }
+
+export interface TimingWindowParams {
+  kind: "buy" | "sell";
+  hour: number;
+  /** % típico de esta hora frente al promedio del día. */
+  devPct: number;
+  /** % de los días en que la hora cumplió el patrón. */
+  sharePct: number;
+  days: number;
+  businessDay: boolean;
+  /** false: patrón preliminar con el precio de referencia. */
+  isReal: boolean;
+  buyPrice: number;
+  sellPrice: number;
+}
+
+export function buildTimingWindowMessage(p: TimingWindowParams): string {
+  const buy = p.kind === "buy";
+  const dev = `${p.devPct > 0 ? "+" : "−"}${fmtNum(Math.abs(p.devPct))}%`;
+  const dayLabel = p.businessDay ? "días hábiles" : "fines de semana y feriados";
+  return (
+    `<b>${buy ? "🟢 Ventana de compra" : "🔴 Ventana de venta"} · ${getHourLabel(p.hour)}</b>\n` +
+    `En ${dayLabel} esta suele ser la mejor hora para ${buy ? "comprar" : "vender"} USDT en Binance: ` +
+    `<b>${dev}</b> frente al promedio del día, ${buy ? "más barato" : "más caro"} que el promedio ` +
+    `${p.sharePct}% de los días (${p.days} días analizados).\n\n` +
+    `Comprar ahora: <b>${fmtNum(p.buyPrice)} VES</b>\n` +
+    `Vender ahora: <b>${fmtNum(p.sellPrice)} VES</b>` +
+    (p.isReal
+      ? ""
+      : `\n\n<i>Patrón preliminar con el precio de referencia; todavía se están acumulando precios reales de Binance.</i>`)
+  );
+}

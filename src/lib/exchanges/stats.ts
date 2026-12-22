@@ -6,7 +6,75 @@ export interface SideSummary {
 
 export interface AdEntry {
   price: number;
+  /** USDT disponibles en el anuncio. */
   amount: number;
+  /** Límites por orden en moneda local (VES), si el exchange los informa. */
+  minFiat?: number;
+  maxFiat?: number;
+}
+
+/** Monto típico (USDT) con el que se calcula el precio ejecutable. */
+export const DEFAULT_REFERENCE_AMOUNT_USDT = 3000;
+
+export function getReferenceAmountUsdt(): number {
+  const raw = Number(process.env.P2P_REFERENCE_AMOUNT_USDT);
+  return isFinite(raw) && raw > 0 ? raw : DEFAULT_REFERENCE_AMOUNT_USDT;
+}
+
+/**
+ * Precio al que de verdad se puede operar `amountUsdt` en una sola orden.
+ *
+ * El mejor anuncio del libro suele ser una oferta mínima o con límites muy
+ * estrechos (p. ej. "solo 150 USDT"), así que no sirve como precio real. Aquí
+ * se toma el mejor precio entre los anuncios que admiten el monto completo:
+ * tienen saldo suficiente y el monto cae dentro de sus límites por orden.
+ *
+ * Si ningún anuncio admite el monto, se usa el precio promedio de ir
+ * consumiendo los mejores anuncios hasta cubrirlo.
+ *
+ * - side "sellers": el usuario COMPRA -> mejor = precio más bajo.
+ * - side "buyers": el usuario VENDE -> mejor = precio más alto.
+ */
+export function executablePrice(
+  entries: AdEntry[],
+  side: "buyers" | "sellers",
+  amountUsdt: number,
+  bandPct = 0.12
+): number {
+  const valid = entries.filter(
+    (e) =>
+      isFinite(e.price) && isFinite(e.amount) && e.price > 0 && e.amount > 0
+  );
+  if (valid.length === 0 || !(amountUsdt > 0)) return 0;
+
+  const prices = valid.map((e) => e.price).sort((a, b) => a - b);
+  const median = prices[Math.floor(prices.length / 2)];
+  const inBand = valid
+    .filter(
+      (e) => e.price >= median * (1 - bandPct) && e.price <= median * (1 + bandPct)
+    )
+    .sort((a, b) => (side === "sellers" ? a.price - b.price : b.price - a.price));
+
+  const fits = inBand.find((e) => {
+    const fiat = amountUsdt * e.price;
+    if (e.amount < amountUsdt) return false;
+    if (e.minFiat !== undefined && isFinite(e.minFiat) && fiat < e.minFiat) return false;
+    if (e.maxFiat !== undefined && isFinite(e.maxFiat) && e.maxFiat > 0 && fiat > e.maxFiat) return false;
+    return true;
+  });
+  if (fits) return fits.price;
+
+  let remaining = amountUsdt;
+  let cost = 0;
+  let filled = 0;
+  for (const e of inBand) {
+    const take = Math.min(remaining, e.amount);
+    cost += take * e.price;
+    filled += take;
+    remaining -= take;
+    if (remaining <= 0) break;
+  }
+  return filled > 0 ? cost / filled : 0;
 }
 
 /**

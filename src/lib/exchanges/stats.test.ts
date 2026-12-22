@@ -3,7 +3,52 @@ import {
   summarizeAds,
   weightedAvg,
   midMarketPrice,
+  executablePrice,
 } from "./stats";
+
+describe("executablePrice", () => {
+  const sellers = [
+    { price: 1082.5, amount: 147, minFiat: 100000, maxFiat: 159724 },
+    { price: 1083, amount: 2938, minFiat: 2500000, maxFiat: 3177225 },
+    { price: 1084, amount: 9000, minFiat: 500000, maxFiat: 9000000 },
+    { price: 1085, amount: 20000 },
+  ];
+
+  it("al comprar toma el vendedor más barato que admite el monto completo", () => {
+    expect(executablePrice(sellers, "sellers", 3000)).toBe(1084);
+    expect(executablePrice(sellers, "sellers", 100)).toBe(1082.5);
+  });
+
+  it("al vender toma el comprador que más paga y admite el monto", () => {
+    const buyers = [
+      { price: 1083.5, amount: 1757, minFiat: 1900000, maxFiat: 1901000 },
+      { price: 1082.5, amount: 80000, minFiat: 15000000, maxFiat: 36450000 },
+      { price: 1080.9, amount: 2884, minFiat: 2000000, maxFiat: 3117618 },
+      { price: 1080.81, amount: 71696, minFiat: 1000000, maxFiat: 36450000 },
+    ];
+    expect(executablePrice(buyers, "buyers", 3000)).toBe(1080.81);
+    expect(executablePrice(buyers, "buyers", 20000)).toBe(1082.5);
+  });
+
+  it("si ningún anuncio admite el monto, promedia consumiendo los mejores", () => {
+    const small = [
+      { price: 1000, amount: 100 },
+      { price: 1010, amount: 100 },
+      { price: 1020, amount: 200 },
+    ];
+    // 100 a 1000 + 100 a 1010 + 100 a 1020
+    expect(executablePrice(small, "sellers", 300)).toBe(1010);
+    // No alcanza el libro: promedio de todo lo disponible.
+    expect(executablePrice(small.slice(0, 2), "sellers", 300)).toBe(1005);
+  });
+
+  it("ignora anuncios basura y devuelve 0 sin datos", () => {
+    const withJunk = [{ price: 500, amount: 99999 }, ...sellers];
+    expect(executablePrice(withJunk, "sellers", 3000)).toBe(1084);
+    expect(executablePrice([], "sellers", 3000)).toBe(0);
+    expect(executablePrice(sellers, "sellers", 0)).toBe(0);
+  });
+});
 
 describe("summarizeAds", () => {
   it("descarta ads basura (fuera de ±12% de la mediana)", () => {

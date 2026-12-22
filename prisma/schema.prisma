@@ -72,6 +72,9 @@ model UserSettings {
   // Ultima señal avisada por Telegram, para no repetirla en cada corrida.
   lastSignalLevel   String?
   lastSignalAt      DateTime?
+  // Aviso al empezar la mejor hora del dia para comprar o vender.
+  timingAlerts      Boolean   @default(false)
+  lastTimingAlertKey String?
   updatedAt         DateTime  @updatedAt
 }
 

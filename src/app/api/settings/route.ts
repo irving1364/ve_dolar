@@ -38,7 +38,14 @@ export async function PUT(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { telegramChatId, notifications } = body;
+    const { telegramChatId, notifications, timingAlerts } = body;
+
+    if (timingAlerts !== undefined && typeof timingAlerts !== "boolean") {
+      return NextResponse.json(
+        { error: "timingAlerts debe ser verdadero o falso" },
+        { status: 400 }
+      );
+    }
 
     if (
       telegramChatId !== undefined &&
@@ -67,6 +74,7 @@ export async function PUT(req: NextRequest) {
         userId: session.user.id,
         telegramChatId: telegramChatId ?? null,
         notifications: notifications ?? true,
+        timingAlerts: timingAlerts ?? false,
         ...thresholdData,
       },
       update: {
@@ -74,6 +82,7 @@ export async function PUT(req: NextRequest) {
           telegramChatId: telegramChatId ?? null,
         }),
         ...(notifications !== undefined && { notifications }),
+        ...(timingAlerts !== undefined && { timingAlerts }),
         ...thresholdData,
       },
     });

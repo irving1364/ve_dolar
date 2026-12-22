@@ -6,6 +6,7 @@ import { useSession, signIn } from "next-auth/react";
 import { useTheme } from "./ThemeProvider";
 import UserMenu from "./UserMenu";
 import SettingsView from "./SettingsView";
+import TimingView from "./TimingView";
 import type { SignalLevel, SignalThresholds } from "@/lib/signals";
 import {
   LineChart,
@@ -124,7 +125,7 @@ interface RatesResponse {
   tradesTotalPages: number;
 }
 
-type ViewType = "market" | "trades" | "ia" | "patterns" | "aperturas" | "intervencion" | "alerts" | "settings";
+type ViewType = "market" | "timing" | "trades" | "ia" | "patterns" | "aperturas" | "intervencion" | "alerts" | "settings";
 type TimeRange = "today" | "3d" | "week" | "month";
 type AdviceType = "sell" | "buy" | "analyze";
 
@@ -145,6 +146,7 @@ const ADVICE_CONFIG: {
 
 const NAV_ITEMS: { id: ViewType; label: string }[] = [
   { id: "market", label: "Mercado" },
+  { id: "timing", label: "Mejor momento" },
   { id: "trades", label: "Trades" },
   { id: "ia", label: "IA" },
   { id: "patterns", label: "Patrones" },
@@ -1186,6 +1188,7 @@ export default function DashboardLayout({
               </h1>
               <p className="text-xs text-brand-green/40">
                 {activeView === "market" && "Monitoreo en tiempo real del mercado USDT/VES"}
+                {activeView === "timing" && "A qué hora conviene comprar y vender USDT en Binance"}
                 {activeView === "trades" && "Gestiona tus operaciones de compra y venta"}
                 {activeView === "ia" && "Asesoría inteligente para decisiones de trading"}
                 {activeView === "patterns" && "Patrones horarios y mejores momentos para operar"}
@@ -1348,6 +1351,8 @@ export default function DashboardLayout({
             {activeView === "patterns" && (
               <PatternsView patterns={patterns} currentHour={currentHour} />
             )}
+
+            {activeView === "timing" && <TimingView />}
 
             {activeView === "aperturas" && <AperturasView />}
 

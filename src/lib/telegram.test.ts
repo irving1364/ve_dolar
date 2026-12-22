@@ -8,6 +8,7 @@ import {
   buildSellSignalMessage,
   buildBuySignalMessage,
   buildDailySummaryMessage,
+  buildTimingWindowMessage,
 } from "./telegram";
 import type { ExchangeDepth } from "./exchanges";
 
@@ -172,5 +173,34 @@ describe("buildDailySummaryMessage", () => {
     });
     expect(msg).not.toContain("COMPARATIVA");
     expect(msg).not.toContain("MEJORES HORAS");
+  });
+});
+
+describe("buildTimingWindowMessage", () => {
+  const base = {
+    hour: 13,
+    devPct: -0.41,
+    sharePct: 73,
+    days: 11,
+    businessDay: true,
+    isReal: true,
+    buyPrice: 1082,
+    sellPrice: 1080.5,
+  };
+
+  it("arma el aviso de compra con la hora, el patrón y los precios actuales", () => {
+    const msg = buildTimingWindowMessage({ ...base, kind: "buy" });
+    expect(msg).toContain("Ventana de compra · 13:00");
+    expect(msg).toContain("−0,41%");
+    expect(msg).toContain("73% de los días (11 días analizados)");
+    expect(msg).toContain("Comprar ahora: <b>1.082,00 VES</b>");
+    expect(msg).not.toContain("preliminar");
+  });
+
+  it("marca el aviso de venta como preliminar si aún no hay precios reales", () => {
+    const msg = buildTimingWindowMessage({ ...base, kind: "sell", hour: 19, devPct: 0.2, isReal: false });
+    expect(msg).toContain("Ventana de venta · 19:00");
+    expect(msg).toContain("+0,20%");
+    expect(msg).toContain("preliminar");
   });
 });

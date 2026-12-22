@@ -16,7 +16,10 @@ import {
   buildBestHoursSection,
   buildExchangeComparisonSection,
   buildDailySummaryMessage,
+  buildTimingWindowMessage,
 } from "@/lib/telegram";
+import { currentWindow, getVetParts } from "@/lib/timing";
+import { loadTimingData } from "@/lib/timing-data";
 import { computeBestHours } from "@/lib/analysis";
 import type { BestHours } from "@/lib/analysis";
 import type { MarketStats } from "@/lib/telegram";
@@ -142,6 +145,40 @@ async function loadMarketContext(): Promise<MarketContext | null> {
 
   if (!stats) return null;
   return { stats, bestHours };
+}
+
+type TimingWindow = { key: string; message: string };
+
+/**
+ * Si ahora empieza la mejor hora del dia para comprar o vender, devuelve el
+ * aviso. Usa el patron con precios reales cuando ya es confiable; si no, el
+ * preliminar con el precio de referencia.
+ */
+async function loadTimingWindow(
+  depth: ExchangeDepth | undefined,
+  now: Date
+): Promise<TimingWindow | null> {
+  if (!depth || !(depth.buyPrice > 0) || !(depth.sellPrice > 0)) return null;
+  const data = await loadTimingData(now);
+  const isReal = data.real[getVetParts(now.getTime()).dayType].reliable;
+  const w = currentWindow(isReal ? data.real : data.reference, now.getTime());
+  if (!w) return null;
+
+  const buy = w.kind === "buy";
+  return {
+    key: `${w.dayKey}:${w.kind}`,
+    message: buildTimingWindowMessage({
+      kind: w.kind,
+      hour: w.hour,
+      devPct: buy ? w.stat.buyDevPct : w.stat.sellDevPct,
+      sharePct: buy ? w.stat.buyBelowAvgShare : w.stat.sellAboveAvgShare,
+      days: w.stat.days,
+      businessDay: w.timing.dayType === "business",
+      isReal,
+      buyPrice: depth.buyPrice,
+      sellPrice: depth.sellPrice,
+    }),
+  };
 }
 
 type UserSignalSettings = {
@@ -445,8 +482,37 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         return null;
       });
 
+      // El patron por hora solo se calcula si alguien pidio ese aviso.
+      const timingWindow = usersWithTelegram.some((u) => u.timingAlerts)
+        ? await loadTimingWindow(
+            exchangeDepths.find((d) => d.exchange === "binance"),
+            new Date()
+          ).catch((err) => {
+            console.warn("Timing window failed:", err);
+            return null;
+          })
+        : null;
+
       for (const userSettings of usersWithTelegram) {
         const chatId = userSettings.telegramChatId!;
+
+        try {
+          if (
+            timingWindow &&
+            userSettings.timingAlerts &&
+            userSettings.lastTimingAlertKey !== timingWindow.key
+          ) {
+            await sendTelegram(chatId, timingWindow.message);
+            await prisma.userSettings.update({
+              where: { userId: userSettings.userId },
+              data: { lastTimingAlertKey: timingWindow.key },
+            });
+          }
+        } catch {
+          console.warn(
+            `Timing alert failed for user ${userSettings.userId}`
+          );
+        }
 
         try {
           await evaluateTradesForUser(

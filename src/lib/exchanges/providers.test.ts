@@ -41,12 +41,23 @@ describe("fetchBinanceDepth", () => {
             // anunciantes que VENDEN y "SELL" anunciantes que COMPRAN.
             tradeType === "BUY"
               ? [
+                  // Oferta mínima: no admite el monto típico de 3.000 USDT.
                   { adv: { price: "850", surplusAmount: "100" } },
+                  { adv: { price: "852", surplusAmount: "5000" } },
                   { adv: { price: "860", surplusAmount: "50" } },
                 ]
               : [
                   { adv: { price: "845", surplusAmount: "300" } },
-                  { adv: { price: "840", surplusAmount: "200" } },
+                  // Tiene saldo, pero su mínimo por orden supera el monto típico.
+                  {
+                    adv: {
+                      price: "843",
+                      surplusAmount: "4000",
+                      minSingleTransAmount: "5000000",
+                    },
+                  },
+                  { adv: { price: "840", surplusAmount: "6000" } },
+                  { adv: { price: "846", surplusAmount: "9000", isTradable: false } },
                 ],
         });
       }
@@ -57,11 +68,12 @@ describe("fetchBinanceDepth", () => {
   it("consulta ambos lados y normaliza precios/volúmenes", async () => {
     const d = await fetchBinanceDepth();
     expect(d.exchange).toBe("binance");
-    expect(d.buyPrice).toBe(850); // vendedor mas barato (lo que pagas al comprar)
-    expect(d.sellPrice).toBe(845); // comprador que mas paga (lo que recibes al vender)
-    expect(d.buyVolume).toBe(500); // demanda: volumen de los compradores
-    expect(d.sellVolume).toBe(150); // oferta: volumen de los vendedores
-    expect(d.avgPrice).toBe(847.5);
+    // Precio ejecutable para 3.000 USDT, no el mejor anuncio suelto.
+    expect(d.buyPrice).toBe(852); // vendedor mas barato que admite el monto
+    expect(d.sellPrice).toBe(840); // comprador que mas paga y admite el monto
+    expect(d.buyVolume).toBe(10300); // demanda: volumen de los compradores
+    expect(d.sellVolume).toBe(5150); // oferta: volumen de los vendedores
+    expect(d.avgPrice).toBe(846);
   });
 
   it("envía el body correcto (USDT/VES, merchant, rows 20)", async () => {

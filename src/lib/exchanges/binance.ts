@@ -1,11 +1,20 @@
 import type { ExchangeDepth } from "./types";
-import { summarizeAds, midMarketPrice } from "./stats";
+import {
+  summarizeAds,
+  midMarketPrice,
+  executablePrice,
+  getReferenceAmountUsdt,
+} from "./stats";
 import type { AdEntry } from "./stats";
 
 export interface BinanceAd {
   adv: {
     price: string;
     surplusAmount: string;
+    minSingleTransAmount?: string;
+    maxSingleTransAmount?: string;
+    dynamicMaxSingleTransAmount?: string;
+    isTradable?: boolean;
   };
 }
 
@@ -60,9 +69,16 @@ async function getAdsRaw(
     if (ads.length === 0) break;
 
     for (const ad of ads) {
+      if (ad.adv.isTradable === false) continue;
+      const minFiat = parseFloat(ad.adv.minSingleTransAmount ?? "");
+      const maxFiat = parseFloat(
+        ad.adv.dynamicMaxSingleTransAmount ?? ad.adv.maxSingleTransAmount ?? ""
+      );
       entries.push({
         price: parseFloat(ad.adv.price),
         amount: parseFloat(ad.adv.surplusAmount),
+        minFiat: isFinite(minFiat) ? minFiat : undefined,
+        maxFiat: isFinite(maxFiat) ? maxFiat : undefined,
       });
     }
 
@@ -85,16 +101,22 @@ export async function fetchBinanceDepth(): Promise<ExchangeDepth> {
   // Lado comprador (el usuario vende) -> best = máximo.
   const buyers = summarizeAds(buyerAds, "buyers");
 
+  // Precio ejecutable para un monto típico, no el mejor anuncio suelto: el
+  // primero del libro suele ser una oferta mínima que no admite el monto.
+  const amount = getReferenceAmountUsdt();
+  const buyPrice = executablePrice(sellerAds, "sellers", amount) || sellers.bestPrice;
+  const sellPrice = executablePrice(buyerAds, "buyers", amount) || buyers.bestPrice;
+
   return {
     exchange: "binance",
-    buyPrice: sellers.bestPrice,
-    sellPrice: buyers.bestPrice,
+    buyPrice,
+    sellPrice,
     // Los volúmenes de Binance se guardan desde siempre como
     // buyVolume = demanda (compradores) y sellVolume = oferta (vendedores),
     // que es como los rotulan Telegram y las mejores horas. Se mantiene así
     // para no invertir el histórico.
     buyVolume: buyers.totalVolume,
     sellVolume: sellers.totalVolume,
-    avgPrice: midMarketPrice(sellers.bestPrice, buyers.bestPrice),
+    avgPrice: midMarketPrice(buyPrice, sellPrice),
   };
 }

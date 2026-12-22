@@ -14,6 +14,8 @@ export const EXCHANGE_LABELS: Record<P2PExchange, string> = {
  * Convención de precios (conservadora, igual para todos los exchanges):
  * - buyPrice: mejor (MENOR) precio de un vendedor de USDT => lo que pagas al COMPRAR USDT.
  * - sellPrice: mejor (MAYOR) precio de un comprador de USDT => lo que recibes al VENDER USDT.
+ * En Binance ambos son el precio ejecutable para un monto típico
+ * (P2P_REFERENCE_AMOUNT_USDT, 3.000 USDT por defecto), no el mejor anuncio suelto.
  * - buyVolume / sellVolume: volumen USDT del lado de vendedores / compradores.
  * - avgPrice: precio promedio ponderado por volumen (ambos lados).
  */

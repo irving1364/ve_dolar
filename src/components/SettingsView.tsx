@@ -67,6 +67,7 @@ export default function SettingsView({
 
   const [telegramChatId, setTelegramChatId] = useState("");
   const [notifications, setNotifications] = useState(true);
+  const [timingAlerts, setTimingAlerts] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [message, setMessage] = useState<{
@@ -93,6 +94,7 @@ export default function SettingsView({
         if (data.settings) {
           setTelegramChatId(data.settings.telegramChatId ?? "");
           setNotifications(data.settings.notifications ?? true);
+          setTimingAlerts(data.settings.timingAlerts ?? false);
           setThresholds(
             toForm({
               buyPct: data.settings.buyPct ?? DEFAULT_THRESHOLDS.buyPct,
@@ -170,6 +172,7 @@ export default function SettingsView({
         body: JSON.stringify({
           telegramChatId: telegramChatId || null,
           notifications,
+          timingAlerts,
         }),
       });
       if (res.ok) {
@@ -334,6 +337,29 @@ export default function SettingsView({
               <span
                 className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white transition ${
                   notifications ? "translate-x-5" : ""
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between rounded-none border border-brand-green/10 p-4">
+            <div>
+              <p className="text-sm font-medium text-brand-green">Avisos de mejor momento</p>
+              <p className="text-xs text-brand-green/40">
+                Un aviso al empezar la mejor hora del día para comprar y otro para vender en Binance
+              </p>
+            </div>
+            <button
+              onClick={() => setTimingAlerts(!timingAlerts)}
+              aria-pressed={timingAlerts}
+              aria-label="Avisos de mejor momento"
+              className={`relative h-7 w-12 shrink-0 rounded-full transition ${
+                timingAlerts ? "bg-brand-green" : "bg-brand-green/20"
+              }`}
+            >
+              <span
+                className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white transition ${
+                  timingAlerts ? "translate-x-5" : ""
                 }`}
               />
             </button>
