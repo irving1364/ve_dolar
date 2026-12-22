@@ -17,9 +17,14 @@ import {
   buildExchangeComparisonSection,
   buildDailySummaryMessage,
   buildTimingWindowMessage,
+  buildDayPlanMessage,
 } from "@/lib/telegram";
 import { currentWindow, getVetParts } from "@/lib/timing";
 import { loadTimingData } from "@/lib/timing-data";
+import type { TimingData } from "@/lib/timing-data";
+import { exitPrice, targetReached } from "@/lib/trades";
+import type { ExitMarket } from "@/lib/trades";
+import { bankLabel } from "@/lib/exchanges/types";
 import { computeBestHours } from "@/lib/analysis";
 import type { BestHours } from "@/lib/analysis";
 import type { MarketStats } from "@/lib/telegram";
@@ -63,28 +68,35 @@ async function fetchDolarflowPrice(url: string): Promise<number> {
   return data.precio;
 }
 
+/**
+ * Avisa una sola vez cuando una operacion abierta ya se puede cerrar al
+ * objetivo: una compra se mide contra el precio de venta y una venta contra
+ * el de recompra, del banco de la operacion si lo tiene.
+ */
 async function evaluateTradesForUser(
   userId: string,
-  currentPrice: number,
+  market: ExitMarket,
   chatId: string
 ): Promise<void> {
   const openTrades = await prisma.trade.findMany({
-    where: { status: "open", userId },
+    where: {
+      status: "open",
+      userId,
+      targetPrice: { not: null },
+      targetNotifiedAt: null,
+    },
   });
 
   for (const t of openTrades) {
     if (!t.targetPrice) continue;
+    const exit = exitPrice(t, market);
+    if (exit === null || !targetReached(t.type, exit, t.targetPrice)) continue;
 
-    let reached = false;
-    if (t.type === "sell" && currentPrice <= t.targetPrice) reached = true;
-    if (t.type === "buy" && currentPrice >= t.targetPrice) reached = true;
-
-    if (reached) {
-      await sendTelegram(
-        chatId,
-        buildTargetReachedMessage(t, currentPrice)
-      );
-    }
+    await sendTelegram(chatId, buildTargetReachedMessage(t, exit));
+    await prisma.trade.update({
+      where: { id: t.id },
+      data: { targetNotifiedAt: new Date() },
+    });
   }
 }
 
@@ -154,12 +166,15 @@ type TimingWindow = { key: string; message: string };
  * aviso. Usa el patron con precios reales cuando ya es confiable; si no, el
  * preliminar con el precio de referencia.
  */
-async function loadTimingWindow(
+function buildTimingWindow(
+  data: TimingData,
   depth: ExchangeDepth | undefined,
   now: Date
-): Promise<TimingWindow | null> {
-  if (!depth || !(depth.buyPrice > 0) || !(depth.sellPrice > 0)) return null;
-  const data = await loadTimingData(now);
+): TimingWindow | null {
+  // Precios del banco con el que se calculo el patron; si no hay, los generales.
+  const buyPrice = data.now?.buyPrice ?? depth?.buyPrice ?? 0;
+  const sellPrice = data.now?.sellPrice ?? depth?.sellPrice ?? 0;
+  if (!(buyPrice > 0) || !(sellPrice > 0)) return null;
   const isReal = data.real[getVetParts(now.getTime()).dayType].reliable;
   const w = currentWindow(isReal ? data.real : data.reference, now.getTime());
   if (!w) return null;
@@ -181,9 +196,50 @@ async function loadTimingWindow(
       days: w.stat.days,
       businessDay: w.timing.dayType === "business",
       isReal,
-      buyPrice: depth.buyPrice,
-      sellPrice: depth.sellPrice,
+      buyPrice,
+      sellPrice,
       verdict,
+      bankLabel: data.bank ? bankLabel(data.bank) : null,
+    }),
+  };
+}
+
+type DayPlan = { day: string; message: string };
+
+/** Horas (Venezuela) en las que se envia el plan del dia si aun no salio. */
+const PLAN_FROM_HOUR = 7;
+const PLAN_UNTIL_HOUR = 10;
+
+/** Plan del dia: horas que suelen convenir hoy y precios del momento. */
+function buildDayPlan(data: TimingData, now: Date): DayPlan | null {
+  const { dayKey, hour, dayType } = getVetParts(now.getTime());
+  if (hour < PLAN_FROM_HOUR || hour >= PLAN_UNTIL_HOUR) return null;
+
+  const isReal = data.real[dayType].reliable;
+  const timing = (isReal ? data.real : data.reference)[dayType];
+  const stat = (h: number) => timing.hours.find((x) => x.hour === h);
+  const dateLabel = new Intl.DateTimeFormat("es-VE", {
+    timeZone: "America/Caracas",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }).format(now);
+
+  return {
+    day: dayKey,
+    message: buildDayPlanMessage({
+      dateLabel,
+      businessDay: dayType === "business",
+      bankLabel: data.bank ? bankLabel(data.bank) : null,
+      isReal,
+      days: timing.days,
+      bestBuy: timing.bestBuyHours.map((h) => ({ hour: h, devPct: stat(h)?.buyDevPct ?? 0 })),
+      bestSell: timing.bestSellHours.map((h) => ({ hour: h, devPct: stat(h)?.sellDevPct ?? 0 })),
+      roundTrip: timing.roundTrip,
+      currentHour: hour,
+      currentDevPct: stat(hour)?.buyDevPct ?? null,
+      banks: data.banks,
+      verdict: data.strategy.verdict,
     }),
   };
 }
@@ -197,6 +253,7 @@ type UserSignalSettings = {
   lastSignalLevel: string | null;
   lastSignalAt: Date | null;
   lastStableNotifiedAt: Date | null;
+  lastDailySummaryDay: string | null;
 };
 
 async function evaluateSignalForUser(
@@ -273,8 +330,11 @@ async function sendDailySummaryToUser(
     }).format(now)
   );
 
-  // Send once per day at ~06:00 VET
+  // Una vez al dia, a las ~06:00 VET. El cron corre cada 5 minutos, asi que
+  // sin la marca del dia saldria repetido en cada pasada de esa media hora.
   if (vetHour !== 6 || vetMinute >= 30) return;
+  const today = getVetParts(now.getTime()).dayKey;
+  if (settings.lastDailySummaryDay === today) return;
 
   const fmtDate = new Intl.DateTimeFormat("es-VE", {
     timeZone: "America/Caracas",
@@ -311,6 +371,10 @@ async function sendDailySummaryToUser(
   });
 
   await sendTelegram(chatId, msg);
+  await prisma.userSettings.update({
+    where: { userId: settings.userId },
+    data: { lastDailySummaryDay: today },
+  });
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -502,16 +566,20 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         return null;
       });
 
-      // El patron por hora solo se calcula si alguien pidio ese aviso.
-      const timingWindow = usersWithTelegram.some((u) => u.timingAlerts)
-        ? await loadTimingWindow(
-            exchangeDepths.find((d) => d.exchange === "binance"),
-            new Date()
-          ).catch((err) => {
-            console.warn("Timing window failed:", err);
+      const binanceDepth = exchangeDepths.find((d) => d.exchange === "binance");
+
+      // El patron por hora solo se calcula si alguien pidio esos avisos.
+      const timingNow = new Date();
+      const timingData = usersWithTelegram.some((u) => u.timingAlerts)
+        ? await loadTimingData(timingNow).catch((err) => {
+            console.warn("Timing data failed:", err);
             return null;
           })
         : null;
+      const timingWindow = timingData
+        ? buildTimingWindow(timingData, binanceDepth, timingNow)
+        : null;
+      const dayPlan = timingData ? buildDayPlan(timingData, timingNow) : null;
 
       for (const userSettings of usersWithTelegram) {
         const chatId = userSettings.telegramChatId!;
@@ -535,11 +603,29 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         }
 
         try {
-          await evaluateTradesForUser(
-            userSettings.userId,
-            paraleloPrice,
-            chatId
-          );
+          if (
+            dayPlan &&
+            userSettings.timingAlerts &&
+            userSettings.lastPlanDay !== dayPlan.day
+          ) {
+            await sendTelegram(chatId, dayPlan.message);
+            await prisma.userSettings.update({
+              where: { userId: userSettings.userId },
+              data: { lastPlanDay: dayPlan.day },
+            });
+          }
+        } catch {
+          console.warn(`Day plan failed for user ${userSettings.userId}`);
+        }
+
+        try {
+          if (binanceDepth) {
+            await evaluateTradesForUser(
+              userSettings.userId,
+              binanceDepth,
+              chatId
+            );
+          }
         } catch {
           console.warn(
             `Trade evaluation failed for user ${userSettings.userId}`

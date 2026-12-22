@@ -42,6 +42,9 @@ export const BANK_LABELS: Record<string, string> = {
   PagoMovil: "Pago Móvil",
 };
 
+/** Valor de `bank` que pide el mejor banco en cada lado en vez de uno solo. */
+export const COMBINED_BANKS = "all";
+
 export function bankLabel(bank: string): string {
   return BANK_LABELS[bank] ?? bank;
 }

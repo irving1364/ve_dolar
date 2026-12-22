@@ -5,6 +5,7 @@ import {
   buildBestHoursSection,
   buildExchangeComparisonSection,
   buildTargetReachedMessage,
+  buildDayPlanMessage,
   buildSellSignalMessage,
   buildBuySignalMessage,
   buildDailySummaryMessage,
@@ -116,6 +117,59 @@ describe("mensajes de señal", () => {
     expect(msg).toContain("Objetivo alcanzado");
     expect(msg).toContain("Venta #3");
     expect(msg).toContain("100.00");
+  });
+
+  it("buildTargetReachedMessage muestra el resultado y el banco de una compra", () => {
+    const msg = buildTargetReachedMessage(
+      { id: 7, type: "buy", amount: 3000, targetPrice: 1085, price: 1080, bank: "BancoDeVenezuela" },
+      1086
+    );
+    expect(msg).toContain("Compra #7 · Banco de Venezuela");
+    expect(msg).toContain("Vender ahora: <b>1086.00 VES</b>");
+    expect(msg).toContain("+0,56%");
+    expect(msg).toContain("+18.000 VES");
+  });
+
+  it("buildDayPlanMessage resume horas, ida y vuelta y precios por banco", () => {
+    const msg = buildDayPlanMessage({
+      dateLabel: "martes 23 de diciembre",
+      businessDay: true,
+      bankLabel: "Banco de Venezuela",
+      isReal: false,
+      days: 21,
+      bestBuy: [{ hour: 13, devPct: -0.3 }, { hour: 14, devPct: -0.25 }],
+      bestSell: [{ hour: 18, devPct: 0.14 }],
+      roundTrip: { buyHour: 13, sellHour: 18, sameDay: true, medianPct: 0.47, positive: 17, total: 21, worstPct: -1.43 },
+      currentHour: 7,
+      currentDevPct: -0.13,
+      banks: [{ label: "BNC", buyPrice: 1088, sellPrice: 1084.5 }],
+      verdict: "wait",
+    });
+    expect(msg).toContain("Plan de hoy · martes 23 de diciembre");
+    expect(msg).toContain("Día hábil · Banco de Venezuela");
+    expect(msg).toContain("13:00 (−0,30%), 14:00 (−0,25%)");
+    expect(msg).toContain("ganó 17 de 21 días, peor día −1,43%");
+    expect(msg).toContain("BNC: comprar 1.088,00 · vender 1.084,50");
+    expect(msg).toContain("<b>esperar</b>");
+    expect(msg).toContain("Patrón preliminar");
+  });
+
+  it("buildDayPlanMessage avisa cuando no hay patrón", () => {
+    const msg = buildDayPlanMessage({
+      dateLabel: "sábado 27 de diciembre",
+      businessDay: false,
+      bankLabel: null,
+      isReal: true,
+      days: 0,
+      bestBuy: [],
+      bestSell: [],
+      roundTrip: null,
+      currentHour: 7,
+      currentDevPct: null,
+      banks: [],
+    });
+    expect(msg).toContain("Fin de semana o feriado");
+    expect(msg).toContain("Todavía no hay días suficientes");
   });
 
   it("buildSellSignalMessage fuerte incluye posible recompra", () => {

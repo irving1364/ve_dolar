@@ -7,7 +7,9 @@ import { useTheme } from "./ThemeProvider";
 import UserMenu from "./UserMenu";
 import SettingsView from "./SettingsView";
 import TimingView from "./TimingView";
-import { bankLabel } from "@/lib/exchanges/types";
+import { BANK_LABELS, DEFAULT_P2P_BANKS, bankLabel } from "@/lib/exchanges/types";
+import { exitPrice, targetFromGain, targetReached } from "@/lib/trades";
+import type { BankNow } from "@/lib/timing-data";
 import type { SignalLevel, SignalThresholds } from "@/lib/signals";
 import {
   LineChart,
@@ -84,6 +86,7 @@ interface TradeData {
   profit: number | null;
   profitPct: number | null;
   notes: string | null;
+  bank?: string | null;
   createdAt: string;
   closedAt: string | null;
 }
@@ -1482,7 +1485,33 @@ function TradePanelView({
   const [amount, setAmount] = useState("");
   const [price, setPrice] = useState(currentPrice?.toFixed(2) ?? "");
   const [targetPrice, setTargetPrice] = useState("");
+  const [gainPct, setGainPct] = useState("");
+  // true: el precio lo escribió el usuario y no se pisa con el sugerido.
+  const [priceTouched, setPriceTouched] = useState(false);
   const [notes, setNotes] = useState("");
+  const [bank, setBank] = useState<string>(DEFAULT_P2P_BANKS[0] ?? "");
+  const [bankPrices, setBankPrices] = useState<BankNow[]>([]);
+
+  // Banco elegido en "Mejor momento", si lo hay, como punto de partida.
+  useEffect(() => {
+    const saved = window.localStorage.getItem("timingBank");
+    if (saved && saved in BANK_LABELS) setBank(saved);
+  }, []);
+
+  // Precios de Binance por banco: con ellos se mide cada operación.
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      fetch("/api/patterns/timing")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (!cancelled && d?.banks) setBankPrices(d.banks); })
+        .catch(() => {});
+    load();
+    const id = setInterval(load, 5 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
+  const bankOptions = Array.from(new Set([...DEFAULT_P2P_BANKS, ...bankPrices.map((b) => b.bank)]));
 
   const loadTrades = () => {
     fetch("/api/trades?status=open")
@@ -1492,19 +1521,34 @@ function TradePanelView({
   };
 
   useEffect(() => { loadTrades(); }, []);
-  useEffect(() => { if (currentPrice) setPrice(currentPrice.toFixed(2)); }, [currentPrice]);
+  // Precio sugerido: el del banco para ese lado; si no hay, la referencia.
+  useEffect(() => {
+    if (priceTouched) return;
+    const b = bankPrices.find((x) => x.bank === bank);
+    const suggested = b ? (type === "buy" ? b.buyPrice : b.sellPrice) : currentPrice;
+    if (suggested) setPrice(suggested.toFixed(2));
+  }, [currentPrice, bankPrices, bank, type, priceTouched]);
+
+  // La ganancia buscada fija el objetivo a partir del precio de entrada.
+  useEffect(() => {
+    const g = parseFloat(gainPct);
+    const p = parseFloat(price);
+    if (g > 0 && p > 0) setTargetPrice(targetFromGain(type, p, g).toFixed(2));
+  }, [gainPct, price, type]);
 
   const createTrade = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/trades", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type, amount, price, targetPrice, notes }),
+      body: JSON.stringify({ type, amount, price, targetPrice, notes, bank: bank || null }),
     });
     if (res.ok) {
       setShowForm(false);
       setAmount("");
       setTargetPrice("");
+      setGainPct("");
+      setPriceTouched(false);
       setNotes("");
       loadTrades();
       onTradeChange();
@@ -1535,12 +1579,20 @@ function TradePanelView({
 
       {showForm && (
         <form onSubmit={createTrade} className="mb-4 rounded-none border border-brand-green/10 p-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs text-brand-green/50">Tipo</label>
               <select value={type} onChange={(e) => setType(e.target.value as "sell" | "buy")}
                 className="w-full rounded-none border border-brand-green/10 px-3 py-2 text-sm text-brand-green">
                 <option value="sell">Venta</option><option value="buy">Compra</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-brand-green/50">Banco</label>
+              <select value={bank} onChange={(e) => setBank(e.target.value)}
+                className="w-full rounded-none border border-brand-green/10 px-3 py-2 text-sm text-brand-green">
+                {bankOptions.map((b) => <option key={b} value={b}>{bankLabel(b)}</option>)}
+                <option value="">Sin banco</option>
               </select>
             </div>
             <div>
@@ -1550,16 +1602,27 @@ function TradePanelView({
             </div>
             <div>
               <label className="mb-1 block text-xs text-brand-green/50">Precio VES</label>
-              <input type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} required
+              <input type="number" step="0.01" value={price} onChange={(e) => { setPriceTouched(true); setPrice(e.target.value); }} required
                 className="w-full rounded-none border border-brand-green/10 px-3 py-2 text-sm text-brand-green placeholder:text-brand-green/30" />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-brand-green/50">Objetivo (opcional)</label>
-              <input type="number" step="0.01" value={targetPrice} onChange={(e) => setTargetPrice(e.target.value)}
-                placeholder={type === "sell" ? "790" : "840"}
+              <label className="mb-1 block text-xs text-brand-green/50">Ganancia buscada % (opcional)</label>
+              <input type="number" step="0.01" min="0" value={gainPct} onChange={(e) => setGainPct(e.target.value)}
+                placeholder="0,5"
+                className="w-full rounded-none border border-brand-green/10 px-3 py-2 text-sm text-brand-green placeholder:text-brand-green/30" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-brand-green/50">Precio objetivo (opcional)</label>
+              <input type="number" step="0.01" value={targetPrice} onChange={(e) => { setGainPct(""); setTargetPrice(e.target.value); }}
+                placeholder={type === "sell" ? "Recomprar a" : "Vender a"}
                 className="w-full rounded-none border border-brand-green/10 px-3 py-2 text-sm text-brand-green placeholder:text-brand-green/30" />
             </div>
           </div>
+          <p className="mt-2 text-xs text-brand-green/50">
+            {type === "buy"
+              ? "Con objetivo, Telegram te avisa una vez cuando el precio de venta de ese banco ya lo alcanza."
+              : "Con objetivo, Telegram te avisa una vez cuando recomprar por ese banco ya cuesta eso o menos."}
+          </p>
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Nota opcional..."
@@ -1580,11 +1643,16 @@ function TradePanelView({
       ) : (
         <div className="space-y-3">
           {openTrades.map((t) => {
-            const diff = currentPrice && currentPrice > 0
-              ? t.type === "sell" ? ((t.price - currentPrice) / t.price) * 100 : ((currentPrice - t.price) / t.price) * 100
+            // Con banco: precio real al que hoy se cerraría (vender lo comprado
+            // o recomprar lo vendido). Sin banco: la referencia, como antes.
+            const exit = t.bank
+              ? exitPrice(t, { buyPrice: 0, sellPrice: 0, banks: bankPrices })
+              : currentPrice;
+            const diff = exit && exit > 0
+              ? t.type === "sell" ? ((t.price - exit) / t.price) * 100 : ((exit - t.price) / t.price) * 100
               : null;
-            const reachedTarget = t.targetPrice && currentPrice &&
-              ((t.type === "sell" && currentPrice <= t.targetPrice) || (t.type === "buy" && currentPrice >= t.targetPrice));
+            const reachedTarget = !!t.targetPrice && !!exit && targetReached(t.type, exit, t.targetPrice);
+            const exitLabel = !t.bank ? "Actual" : t.type === "buy" ? "Vender ahora" : "Recomprar ahora";
 
             return (
               <div key={t.id} className={`rounded-none border p-4 ${reachedTarget ? "border-brand-green/20 bg-brand-green/5" : "border-brand-green/10"}`}>
@@ -1595,6 +1663,7 @@ function TradePanelView({
                     </span>
                     <span className="ml-2 text-xs text-brand-green/40">
                       {new Date(t.createdAt).toLocaleString("es-VE", { timeZone: "America/Caracas", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                      {t.bank ? ` · ${bankLabel(t.bank)}` : ""}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1606,13 +1675,14 @@ function TradePanelView({
                 <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div><p className="text-xs text-brand-green/40">Precio</p><p className="text-lg font-bold text-brand-green">{fmtNum(t.price)} VES</p></div>
                   <div><p className="text-xs text-brand-green/40">Cantidad</p><p className="text-lg font-bold text-brand-green">{fmtNum(t.amount, 0)} USDT</p></div>
-                  <div><p className="text-xs text-brand-green/40">Actual</p><p className="text-lg font-bold text-brand-green">{currentPrice ? fmtNum(currentPrice) : "—"}</p></div>
+                  <div><p className="text-xs text-brand-green/40">{exitLabel}</p><p className="text-lg font-bold text-brand-green">{exit ? fmtNum(exit) : "—"}</p></div>
                   <div><p className="text-xs text-brand-green/40">Potencial</p>
                     <p className={`text-lg font-bold ${diff !== null && diff > 0 ? "text-brand-up" : diff !== null && diff < 0 ? "text-brand-down" : "text-brand-green"}`}>
                       {diff !== null ? `${diff > 0 ? "+" : ""}${diff.toFixed(2)}%` : "—"}
                     </p>
                   </div>
                 </div>
+                {t.targetPrice && !reachedTarget && <p className="mt-2 text-xs text-brand-green/40">Objetivo: {fmtNum(t.targetPrice)} VES</p>}
                 {reachedTarget && <div className="mt-2 flex items-center gap-2 text-xs"><span className="inline-flex items-center gap-1 rounded-full bg-brand-green/10 px-2 py-0.5 text-brand-green">Objetivo alcanzado</span></div>}
                 {t.notes && <p className="mt-2 text-xs text-brand-green/40">{t.notes}</p>}
               </div>

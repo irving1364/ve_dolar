@@ -75,6 +75,9 @@ model UserSettings {
   // Aviso al empezar la mejor hora del dia para comprar o vender.
   timingAlerts      Boolean   @default(false)
   lastTimingAlertKey String?
+  // Dia (AAAA-MM-DD, hora de Venezuela) del ultimo plan y resumen enviados.
+  lastPlanDay       String?
+  lastDailySummaryDay String?
   updatedAt         DateTime  @updatedAt
 }
 
@@ -125,6 +128,10 @@ model Trade {
   price       Float
   status      String     @default("open")
   targetPrice Float?
+  // Banco con el que se hizo la operacion en Binance (metodo de pago).
+  bank        String?
+  // Cuando se aviso que el objetivo se cumplio, para no repetirlo.
+  targetNotifiedAt DateTime?
   closedAt    DateTime?
   profit      Float?
   profitPct   Float?

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
+import { BANK_LABELS } from "@/lib/exchanges/types";
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
@@ -10,7 +11,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     const body = await req.json();
-    const { type, amount, price, targetPrice, notes } = body;
+    const { type, amount, price, targetPrice, notes, bank } = body;
 
     if (!type || !amount || !price) {
       return NextResponse.json(
@@ -26,6 +27,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       );
     }
 
+    if (bank && !(typeof bank === "string" && bank in BANK_LABELS)) {
+      return NextResponse.json({ error: "Banco no reconocido" }, { status: 400 });
+    }
+
     const trade = await prisma.trade.create({
       data: {
         type,
@@ -33,6 +38,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         price: parseFloat(price),
         targetPrice: targetPrice ? parseFloat(targetPrice) : null,
         notes: notes ?? null,
+        bank: bank || null,
         userId: session.user.id,
       },
     });

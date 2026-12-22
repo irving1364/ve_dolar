@@ -2,7 +2,7 @@ import { prisma } from "./prisma";
 import { analyzeTiming, getVetParts } from "./timing";
 import type { DayType, TimingAnalysis, TimingPoint } from "./timing";
 import { getReferenceAmountUsdt } from "./exchanges/stats";
-import { bankLabel, getP2PBanks } from "./exchanges/types";
+import { COMBINED_BANKS, bankLabel, getP2PBanks } from "./exchanges/types";
 import { analyzeStrategy } from "./strategy";
 import type { OtherExchangeRow, Strategy, StrategyRow } from "./strategy";
 
@@ -41,7 +41,20 @@ export interface BankNow {
   spreadPct: number;
 }
 
+export interface BankOption {
+  bank: string;
+  label: string;
+}
+
+
 export interface TimingData {
+  /**
+   * Banco con el que se calcula todo (compra y venta por el mismo banco).
+   * null: se toma el banco más barato para comprar y el que más paga para
+   * vender, lo que obliga a mover los bolívares de un banco a otro.
+   */
+  bank: string | null;
+  bankOptions: BankOption[];
   /** Patrón con precios reales de compra y venta de Binance. */
   real: TimingAnalysis;
   /** Patrón con el precio de referencia (más historia, sin diferencial). */
@@ -59,9 +72,23 @@ function pct(value: number, base: number): number {
   return Math.round((value / base - 1) * 100000) / 1000;
 }
 
-export async function loadTimingData(now: Date = new Date()): Promise<TimingData> {
+/** Une cada registro de Binance con el del banco tomado en la misma pasada. */
+const BANK_MATCH_MS = 3 * 60 * 1000;
+
+export async function loadTimingData(
+  now: Date = new Date(),
+  bankParam?: string | null
+): Promise<TimingData> {
   const since = new Date(now.getTime() - TIMING_WINDOW_MS);
-  const [rows, otherRows, bankRows] = await Promise.all([
+  const configured = getP2PBanks();
+  let selected: string | null =
+    bankParam === COMBINED_BANKS
+      ? null
+      : bankParam && configured.includes(bankParam)
+        ? bankParam
+        : configured[0] ?? null;
+
+  const [rows, otherRows, bankRows, bankHistory] = await Promise.all([
     prisma.rate.findMany({
       where: {
         source: "paralelo",
@@ -96,7 +123,23 @@ export async function loadTimingData(now: Date = new Date()): Promise<TimingData
       select: { exchange: true, buyPrice: true, sellPrice: true, fetchedAt: true },
       orderBy: { fetchedAt: "desc" },
     }),
+    selected
+      ? prisma.rate.findMany({
+          where: {
+            source: "banco",
+            exchange: selected,
+            buyPrice: { gt: 0 },
+            sellPrice: { gt: 0 },
+            fetchedAt: { gte: since > SIDES_FIXED_FROM ? since : SIDES_FIXED_FROM },
+          },
+          select: { buyPrice: true, sellPrice: true, fetchedAt: true },
+          orderBy: { fetchedAt: "asc" },
+        })
+      : Promise.resolve([]),
   ]);
+
+  // Sin historia de ese banco no hay nada que analizar: se usa el combinado.
+  if (bankHistory.length === 0) selected = null;
 
   // Último precio de cada banco, en el orden configurado.
   const banks: BankNow[] = [];
@@ -119,22 +162,48 @@ export async function loadTimingData(now: Date = new Date()): Promise<TimingData
   const referencePoints: TimingPoint[] = [];
   const strategyRows: StrategyRow[] = [];
 
+  const addPoint = (ts: number, buy: number, sell: number) => {
+    const point = { ts, buy, sell };
+    recentPoints.push(point);
+    if (ts >= realFrom) realPoints.push(point);
+  };
+  for (const b of bankHistory) {
+    if (b.buyPrice && b.sellPrice) addPoint(b.fetchedAt.getTime(), b.buyPrice, b.sellPrice);
+  }
+
+  let bi = 0;
   for (const r of rows) {
     const ts = r.fetchedAt.getTime();
     referencePoints.push({ ts, buy: r.price, sell: r.price });
+
+    let buy = r.buyPrice;
+    let sell = r.sellPrice;
+    if (selected) {
+      // El registro del banco se guarda segundos después del de Binance.
+      while (
+        bi + 1 < bankHistory.length &&
+        Math.abs(bankHistory[bi + 1].fetchedAt.getTime() - ts) <=
+          Math.abs(bankHistory[bi].fetchedAt.getTime() - ts)
+      ) {
+        bi++;
+      }
+      const b = bankHistory[bi];
+      const near = b && Math.abs(b.fetchedAt.getTime() - ts) <= BANK_MATCH_MS;
+      buy = near ? b.buyPrice : null;
+      sell = near ? b.sellPrice : null;
+    }
+
     strategyRows.push({
       ts,
       price: r.price,
-      buy: r.buyPrice,
-      sell: r.sellPrice,
+      buy,
+      sell,
       // En Binance buyVolume es la demanda (compradores) y sellVolume la oferta.
       demand: r.buyVolume,
       supply: r.sellVolume,
     });
-    if (ts >= sidesFrom && r.buyPrice && r.sellPrice) {
-      const point = { ts, buy: r.buyPrice, sell: r.sellPrice };
-      recentPoints.push(point);
-      if (ts >= realFrom) realPoints.push(point);
+    if (!selected && ts >= sidesFrom && r.buyPrice && r.sellPrice) {
+      addPoint(ts, r.buyPrice, r.sellPrice);
     }
   }
 
@@ -183,5 +252,7 @@ export async function loadTimingData(now: Date = new Date()): Promise<TimingData
     amountUsdt: getReferenceAmountUsdt(),
     now: current,
     banks,
+    bank: selected,
+    bankOptions: configured.map((bank) => ({ bank, label: bankLabel(bank) })),
   };
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { MIN_RELIABLE_DAYS } from "@/lib/timing";
 import type { DayType, DayTypeTiming, HourStat } from "@/lib/timing";
+import { COMBINED_BANKS } from "@/lib/exchanges/types";
 import type { TimingData } from "@/lib/timing-data";
 import type { ConditionReading, RuleResult, Strategy, Verdict } from "@/lib/strategy";
 
@@ -10,6 +11,8 @@ const DAY_TYPE_LABEL: Record<DayType, string> = {
   business: "Días hábiles",
   weekend: "Fines de semana y feriados",
 };
+
+const BANK_STORAGE_KEY = "timingBank";
 
 function hourLabel(h: number): string {
   return `${h.toString().padStart(2, "0")}:00`;
@@ -324,11 +327,23 @@ export default function TimingView() {
   const [data, setData] = useState<TimingData | null>(null);
   const [error, setError] = useState(false);
   const [dayType, setDayType] = useState<DayType | null>(null);
+  // undefined: todavía no se leyó la preferencia guardada. null: banco por defecto.
+  const [bank, setBank] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
+    setBank(window.localStorage.getItem(BANK_STORAGE_KEY));
+  }, []);
+
+  const chooseBank = (value: string) => {
+    window.localStorage.setItem(BANK_STORAGE_KEY, value);
+    setBank(value);
+  };
+
+  useEffect(() => {
+    if (bank === undefined) return;
     let cancelled = false;
     const load = () =>
-      fetch("/api/patterns/timing")
+      fetch(`/api/patterns/timing${bank ? `?bank=${encodeURIComponent(bank)}` : ""}`)
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
         .then((d: TimingData) => {
           if (cancelled) return;
@@ -344,7 +359,7 @@ export default function TimingView() {
       cancelled = true;
       clearInterval(id);
     };
-  }, []);
+  }, [bank]);
 
   if (error && !data) {
     return (
@@ -363,9 +378,40 @@ export default function TimingView() {
   const realDays = data.real[selected].days;
   const currentHour = now && now.dayType === selected ? now.hour : null;
   const rt = timing.roundTrip;
+  const bankOptions = data.bankOptions ?? [];
+  const selectedBank = data.bank ?? null;
+  const selectedBankLabel = bankOptions.find((b) => b.bank === selectedBank)?.label ?? null;
+  const bankChoices =
+    bankOptions.length > 1
+      ? [...bankOptions.map((b) => ({ value: b.bank, label: b.label })), { value: COMBINED_BANKS, label: "Mejor de cada lado" }]
+      : [];
 
   return (
     <div className="space-y-6">
+      {bankChoices.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-[11px] uppercase tracking-[0.12em] text-brand-green/50">Operas con</p>
+          <div className="flex flex-wrap border border-brand-green/15">
+            {bankChoices.map((c) => {
+              const active = c.value === (selectedBank ?? COMBINED_BANKS);
+              return (
+                <button
+                  key={c.value}
+                  type="button"
+                  onClick={() => chooseBank(c.value)}
+                  aria-pressed={active}
+                  className={`px-3 py-1.5 text-xs transition-colors ${
+                    active ? "bg-brand-green text-brand-cream" : "text-brand-green/60 hover:text-brand-green"
+                  }`}
+                >
+                  {c.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {now && (
         <div className="grid grid-cols-2 gap-x-6 gap-y-4 border-y border-brand-green/10 py-4 sm:grid-cols-4">
           <div>
@@ -437,8 +483,10 @@ export default function TimingView() {
             </table>
           </div>
           <p className="mt-2 text-xs text-brand-green/50">
-            En verde, el banco donde sale más barato comprar y el que más paga al vender. Los precios de arriba y todo
-            el análisis usan el mejor de tus bancos en cada lado.
+            En verde, el banco donde sale más barato comprar y el que más paga al vender.{" "}
+            {selectedBankLabel
+              ? `Los precios de arriba y todo el análisis son comprando y vendiendo por ${selectedBankLabel}.`
+              : "Los precios de arriba y todo el análisis toman el mejor banco en cada lado: para repetirlo tendrías que pasar los bolívares de un banco al otro (el pago móvil cuesta 0,30 %)."}
           </p>
         </div>
       )}
@@ -465,19 +513,25 @@ export default function TimingView() {
         </div>
         <p className="text-xs text-brand-green/50">
           Precios de Binance para una orden de {data.amountUsdt.toLocaleString("es-VE")} USDT
-          {data.banks && data.banks.length > 0 ? ` por ${data.banks.map((b) => b.label).join(" o ")}` : ""}
+          {selectedBankLabel
+            ? ` por ${selectedBankLabel}`
+            : data.banks && data.banks.length > 0
+              ? ` por ${data.banks.map((b) => b.label).join(" o ")}`
+              : ""}
         </p>
       </div>
 
       <p className="border-l-2 border-brand-green/20 pl-3 text-xs leading-relaxed text-brand-green/60">
         {isReal ? (
           <>
-            Patrón calculado con los precios reales de compra y venta de Binance en {timing.days} días.
+            Patrón calculado con los precios reales de compra y venta de Binance
+            {selectedBankLabel ? ` por ${selectedBankLabel}` : ""} en {timing.days} días.
           </>
         ) : (
           <>
             Patrón preliminar: usa el precio de referencia ({timing.days} días), que casi no se mueve de noche y no
-            incluye el diferencial entre comprar y vender. Los precios reales de Binance se guardan desde el{" "}
+            incluye el diferencial entre comprar y vender. Los precios reales de Binance
+            {selectedBankLabel ? ` por ${selectedBankLabel}` : ""} se guardan desde el{" "}
             {fmtDate(data.realSince)}: van {realDays} de {MIN_RELIABLE_DAYS} días necesarios para este tipo de día.
           </>
         )}

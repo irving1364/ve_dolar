@@ -1,5 +1,6 @@
 import { EXCHANGE_LABELS } from "./exchanges";
 import type { ExchangeDepth } from "./exchanges";
+import { bankLabel } from "./exchanges/types";
 
 export function getHourLabel(h: number): string {
   return `${h.toString().padStart(2, "0")}:00`;
@@ -116,18 +117,44 @@ export function buildExchangeComparisonSection(
   return lines.join("\n");
 }
 
+/**
+ * `currentPrice` es el precio al que hoy se cerraría la operación: el de venta
+ * si compraste, el de compra si vendiste (del banco de la operación si lo tiene).
+ */
 export function buildTargetReachedMessage(
-  trade: { id: number; type: string; amount: number; targetPrice: number | null },
+  trade: {
+    id: number;
+    type: string;
+    amount: number;
+    targetPrice: number | null;
+    price?: number;
+    bank?: string | null;
+  },
   currentPrice: number
 ): string {
-  return (
-    `<b>🎯 Objetivo alcanzado</b>\n` +
-    `Trade: ${trade.type === "sell" ? "Venta" : "Compra"} #${trade.id}\n` +
-    `Precio actual: ${currentPrice.toFixed(2)} VES\n` +
-    `Objetivo: ${trade.targetPrice?.toFixed(2) ?? "—"} VES\n` +
-    `Cantidad: ${trade.amount.toFixed(2)} USDT\n` +
-    `Cierra el trade desde el dashboard.`
+  const sell = trade.type === "sell";
+  const lines = [
+    `<b>🎯 Objetivo alcanzado</b>`,
+    `Trade: ${sell ? "Venta" : "Compra"} #${trade.id}${trade.bank ? ` · ${bankLabel(trade.bank)}` : ""}`,
+  ];
+  if (trade.price && trade.price > 0) {
+    lines.push(`${sell ? "Vendiste" : "Compraste"} a: ${trade.price.toFixed(2)} VES`);
+  }
+  lines.push(
+    `${sell ? "Recomprar" : "Vender"} ahora: <b>${currentPrice.toFixed(2)} VES</b>`,
+    `Objetivo: ${trade.targetPrice?.toFixed(2) ?? "—"} VES`,
+    `Cantidad: ${trade.amount.toFixed(2)} USDT`
   );
+  if (trade.price && trade.price > 0 && currentPrice > 0) {
+    const pct = (sell ? trade.price / currentPrice - 1 : currentPrice / trade.price - 1) * 100;
+    const ves = (sell ? trade.price - currentPrice : currentPrice - trade.price) * trade.amount;
+    lines.push(
+      `Resultado si cierras ahora: <b>${pct >= 0 ? "+" : "−"}${fmtNum(Math.abs(pct))}%</b> ` +
+        `(${ves >= 0 ? "+" : "−"}${fmtNum(Math.abs(ves), 0)} VES)`
+    );
+  }
+  lines.push("", "Este aviso sale una sola vez. Cierra el trade desde el dashboard.");
+  return lines.join("\n");
 }
 
 export function buildPriceAlertMessage(
@@ -350,6 +377,8 @@ export interface TimingWindowParams {
   sellPrice: number;
   /** Lectura combinada del momento, si se pudo calcular. */
   verdict?: "buy" | "sell" | "wait" | null;
+  /** Banco con el que se calcularon el patrón y los precios. */
+  bankLabel?: string | null;
 }
 
 const VERDICT_TEXT = { buy: "comprar", sell: "vender", wait: "esperar" } as const;
@@ -363,6 +392,7 @@ export function buildTimingWindowMessage(p: TimingWindowParams): string {
     `En ${dayLabel} esta suele ser la mejor hora para ${buy ? "comprar" : "vender"} USDT en Binance: ` +
     `<b>${dev}</b> frente al promedio del día, ${buy ? "más barato" : "más caro"} que el promedio ` +
     `${p.sharePct}% de los días (${p.days} días analizados).\n\n` +
+    (p.bankLabel ? `Por ${p.bankLabel}:\n` : "") +
     `Comprar ahora: <b>${fmtNum(p.buyPrice)} VES</b>\n` +
     `Vender ahora: <b>${fmtNum(p.sellPrice)} VES</b>` +
     (p.verdict
@@ -372,4 +402,87 @@ export function buildTimingWindowMessage(p: TimingWindowParams): string {
       ? ""
       : `\n\n<i>Patrón preliminar con el precio de referencia; todavía se están acumulando precios reales de Binance.</i>`)
   );
+}
+
+export interface DayPlanParams {
+  /** Fecha ya formateada, p. ej. "martes 23 de diciembre". */
+  dateLabel: string;
+  businessDay: boolean;
+  /** Banco con el que se calculó el patrón; null si es el mejor de cada lado. */
+  bankLabel: string | null;
+  /** false: patrón preliminar con el precio de referencia. */
+  isReal: boolean;
+  days: number;
+  bestBuy: { hour: number; devPct: number }[];
+  bestSell: { hour: number; devPct: number }[];
+  roundTrip: {
+    buyHour: number;
+    sellHour: number;
+    sameDay: boolean;
+    medianPct: number;
+    positive: number;
+    total: number;
+    worstPct: number;
+  } | null;
+  currentHour: number;
+  /** % típico del precio de compra a esta hora frente al promedio del día. */
+  currentDevPct: number | null;
+  banks: { label: string; buyPrice: number; sellPrice: number }[];
+  verdict?: "buy" | "sell" | "wait" | null;
+}
+
+function signedPct(n: number): string {
+  return `${n > 0 ? "+" : n < 0 ? "−" : ""}${fmtNum(Math.abs(n))}%`;
+}
+
+/** Plan del día: qué horas suelen convenir hoy y cómo está el precio ahora. */
+export function buildDayPlanMessage(p: DayPlanParams): string {
+  const hours = (xs: { hour: number; devPct: number }[]) =>
+    xs.map((x) => `${getHourLabel(x.hour)} (${signedPct(x.devPct)})`).join(", ");
+
+  const lines = [
+    `<b>🗓 Plan de hoy · ${p.dateLabel}</b>`,
+    `${p.businessDay ? "Día hábil" : "Fin de semana o feriado"}${p.bankLabel ? ` · ${p.bankLabel}` : ""}`,
+    "",
+  ];
+
+  if (p.bestBuy.length === 0 || p.bestSell.length === 0) {
+    lines.push("Todavía no hay días suficientes de este tipo para sugerir horas.");
+  } else {
+    lines.push(
+      `🟢 <b>Comprar</b>: suele salir más barato a las ${hours(p.bestBuy)}`,
+      `🔴 <b>Vender</b>: suele pagar más a las ${hours(p.bestSell)}`
+    );
+    if (p.roundTrip) {
+      const rt = p.roundTrip;
+      lines.push(
+        `Comprar a las ${getHourLabel(rt.buyHour)} y vender a las ${getHourLabel(rt.sellHour)}` +
+          `${rt.sameDay ? "" : " del día siguiente"} dio <b>${signedPct(rt.medianPct)}</b> típico: ` +
+          `ganó ${rt.positive} de ${rt.total} días, peor día ${signedPct(rt.worstPct)}.`
+      );
+    }
+    if (p.currentDevPct !== null) {
+      lines.push(
+        `A esta hora (${getHourLabel(p.currentHour)}) comprar suele estar ${signedPct(p.currentDevPct)} frente al promedio del día.`
+      );
+    }
+  }
+
+  if (p.banks.length > 0) {
+    lines.push("", "<b>Ahora en Binance</b>");
+    for (const b of p.banks) {
+      lines.push(`• ${b.label}: comprar ${fmtNum(b.buyPrice)} · vender ${fmtNum(b.sellPrice)}`);
+    }
+  }
+  if (p.verdict) {
+    lines.push(`Lectura de volumen y otros exchanges: <b>${VERDICT_TEXT[p.verdict]}</b>`);
+  }
+
+  lines.push(
+    "",
+    p.isReal
+      ? `<i>Patrón con precios reales de Binance (${p.days} días).</i>`
+      : `<i>Patrón preliminar con el precio de referencia (${p.days} días): no descuenta el diferencial entre comprar y vender.</i>`
+  );
+  return lines.join("\n");
 }

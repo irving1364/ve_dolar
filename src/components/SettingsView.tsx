@@ -346,7 +346,8 @@ export default function SettingsView({
             <div>
               <p className="text-sm font-medium text-brand-green">Avisos de mejor momento</p>
               <p className="text-xs text-brand-green/40">
-                Un aviso al empezar la mejor hora del día para comprar y otro para vender en Binance
+                El plan del día a las 7:00 con las horas que suelen convenir, y un aviso al empezar la mejor hora
+                para comprar y otro para vender en Binance
               </p>
             </div>
             <button

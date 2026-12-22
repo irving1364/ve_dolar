@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { computeCloseProfit } from "@/lib/trades";
+import { BANK_LABELS } from "@/lib/exchanges/types";
 
 export async function PUT(
   req: NextRequest,
@@ -43,7 +44,23 @@ export async function PUT(
         select: { price: true },
       });
 
-      const currentPrice = latestRate?.price ?? 0;
+      // Con banco, se cierra al precio real de ese banco: el de venta si era
+      // una compra, el de recompra si era una venta. Sin dato reciente del
+      // banco se usa la referencia, como siempre.
+      let currentPrice = latestRate?.price ?? 0;
+      if (existing.bank) {
+        const bankRate = await prisma.rate.findFirst({
+          where: {
+            source: "banco",
+            exchange: existing.bank,
+            fetchedAt: { gte: new Date(Date.now() - 30 * 60 * 1000) },
+          },
+          orderBy: { fetchedAt: "desc" },
+          select: { buyPrice: true, sellPrice: true },
+        });
+        const exit = existing.type === "buy" ? bankRate?.sellPrice : bankRate?.buyPrice;
+        if (exit && exit > 0) currentPrice = exit;
+      }
       let profit: number | null = null;
       let profitPct: number | null = null;
 
@@ -83,7 +100,21 @@ export async function PUT(
         profit,
         profitPct,
         closedAt,
+        bank,
       } = body;
+
+      if (bank && !(typeof bank === "string" && bank in BANK_LABELS)) {
+        return NextResponse.json({ error: "Banco no reconocido" }, { status: 400 });
+      }
+      // Si cambia algo de lo que depende el objetivo, se vuelve a avisar.
+      const num = (v: unknown) =>
+        v === null || v === "" ? null : parseFloat(String(v));
+      const rearm =
+        (type !== undefined && type !== existing.type) ||
+        (price !== undefined && num(price) !== existing.price) ||
+        (targetPrice !== undefined && num(targetPrice) !== existing.targetPrice) ||
+        (bank !== undefined && (bank || null) !== existing.bank) ||
+        (status !== undefined && status !== existing.status);
 
       if (status !== undefined && !["open", "closed"].includes(status)) {
         return NextResponse.json(
@@ -102,6 +133,8 @@ export async function PUT(
             targetPrice: targetPrice !== null ? parseFloat(targetPrice) : null,
           }),
           ...(notes !== undefined && { notes }),
+          ...(bank !== undefined && { bank: bank || null }),
+          ...(rearm && { targetNotifiedAt: null }),
           ...(status !== undefined && { status }),
           ...(profit !== undefined && {
             profit: profit !== null ? parseFloat(profit) : null,
