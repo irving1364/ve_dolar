@@ -37,14 +37,16 @@ describe("fetchBinanceDepth", () => {
         return okResponse({
           success: true,
           data:
+            // Binance responde segun la accion del usuario: "BUY" trae
+            // anunciantes que VENDEN y "SELL" anunciantes que COMPRAN.
             tradeType === "BUY"
               ? [
                   { adv: { price: "850", surplusAmount: "100" } },
                   { adv: { price: "860", surplusAmount: "50" } },
                 ]
               : [
-                  { adv: { price: "840", surplusAmount: "200" } },
                   { adv: { price: "845", surplusAmount: "300" } },
+                  { adv: { price: "840", surplusAmount: "200" } },
                 ],
         });
       }
@@ -55,11 +57,11 @@ describe("fetchBinanceDepth", () => {
   it("consulta ambos lados y normaliza precios/volúmenes", async () => {
     const d = await fetchBinanceDepth();
     expect(d.exchange).toBe("binance");
-    expect(d.buyPrice).toBe(840); // mejor precio vendedor (compra USDT)
-    expect(d.sellPrice).toBe(860); // mejor precio comprador (venta USDT)
-    expect(d.buyVolume).toBe(500); // volumen del lado vendedor
-    expect(d.sellVolume).toBe(150); // volumen del lado comprador
-    expect(d.avgPrice).toBe(850);
+    expect(d.buyPrice).toBe(850); // vendedor mas barato (lo que pagas al comprar)
+    expect(d.sellPrice).toBe(845); // comprador que mas paga (lo que recibes al vender)
+    expect(d.buyVolume).toBe(500); // demanda: volumen de los compradores
+    expect(d.sellVolume).toBe(150); // oferta: volumen de los vendedores
+    expect(d.avgPrice).toBe(847.5);
   });
 
   it("envía el body correcto (USDT/VES, merchant, rows 20)", async () => {

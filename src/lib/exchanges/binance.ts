@@ -27,8 +27,9 @@ function getHeaders(): Record<string, string> {
 /**
  * Consulta anuncios P2P de Binance USDT/VES.
  *
- * tradeType "BUY": anunciantes que COMPRAN USDT (el usuario vende).
- * tradeType "SELL": anunciantes que VENDEN USDT (el usuario compra).
+ * OJO: tradeType es la accion del USUARIO, no la del anunciante.
+ * tradeType "BUY": el usuario compra -> devuelve anunciantes que VENDEN USDT.
+ * tradeType "SELL": el usuario vende -> devuelve anunciantes que COMPRAN USDT.
  */
 async function getAdsRaw(
   tradeType: "BUY" | "SELL",
@@ -74,22 +75,26 @@ async function getAdsRaw(
 }
 
 export async function fetchBinanceDepth(): Promise<ExchangeDepth> {
-  const [buyRaw, sellRaw] = await Promise.all([
+  const [sellerAds, buyerAds] = await Promise.all([
     getAdsRaw("BUY"),
     getAdsRaw("SELL"),
   ]);
 
-  // Lado comprador (el usuario vende) -> best = máximo.
-  const buyers = summarizeAds(buyRaw, "buyers");
   // Lado vendedor (el usuario compra) -> best = mínimo.
-  const sellers = summarizeAds(sellRaw, "sellers");
+  const sellers = summarizeAds(sellerAds, "sellers");
+  // Lado comprador (el usuario vende) -> best = máximo.
+  const buyers = summarizeAds(buyerAds, "buyers");
 
   return {
     exchange: "binance",
     buyPrice: sellers.bestPrice,
     sellPrice: buyers.bestPrice,
-    buyVolume: sellers.totalVolume,
-    sellVolume: buyers.totalVolume,
+    // Los volúmenes de Binance se guardan desde siempre como
+    // buyVolume = demanda (compradores) y sellVolume = oferta (vendedores),
+    // que es como los rotulan Telegram y las mejores horas. Se mantiene así
+    // para no invertir el histórico.
+    buyVolume: buyers.totalVolume,
+    sellVolume: sellers.totalVolume,
     avgPrice: midMarketPrice(sellers.bestPrice, buyers.bestPrice),
   };
 }
