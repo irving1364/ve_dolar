@@ -1,4 +1,5 @@
-import type { ExchangeDepth } from "./types";
+import { getP2PBanks } from "./types";
+import type { BankPrice, ExchangeDepth } from "./types";
 import {
   summarizeAds,
   midMarketPrice,
@@ -42,7 +43,8 @@ function getHeaders(): Record<string, string> {
  */
 async function getAdsRaw(
   tradeType: "BUY" | "SELL",
-  maxPages = 10
+  maxPages = 10,
+  payTypes?: string[]
 ): Promise<AdEntry[]> {
   const entries: AdEntry[] = [];
 
@@ -57,6 +59,7 @@ async function getAdsRaw(
         page,
         rows: 20,
         publisherType: "merchant",
+        ...(payTypes ? { payTypes } : {}),
       }),
       signal: AbortSignal.timeout(15000),
     });
@@ -90,10 +93,39 @@ async function getAdsRaw(
   return entries;
 }
 
+/** Páginas por banco: el mejor anuncio que admite el monto suele estar al inicio. */
+const BANK_PAGES = 3;
+
+/**
+ * Precio ejecutable por banco. El precio cambia mucho según el banco con el
+ * que se paga o se cobra, así que el del mercado completo no es el que le
+ * toca a alguien que solo tiene cuenta en ciertos bancos.
+ */
+async function fetchBankPrices(banks: string[], amount: number): Promise<BankPrice[]> {
+  const results = await Promise.all(
+    banks.map(async (bank): Promise<BankPrice | null> => {
+      try {
+        const [sellerAds, buyerAds] = await Promise.all([
+          getAdsRaw("BUY", BANK_PAGES, [bank]),
+          getAdsRaw("SELL", BANK_PAGES, [bank]),
+        ]);
+        const buyPrice = executablePrice(sellerAds, "sellers", amount);
+        const sellPrice = executablePrice(buyerAds, "buyers", amount);
+        return buyPrice > 0 && sellPrice > 0 ? { bank, buyPrice, sellPrice } : null;
+      } catch {
+        return null;
+      }
+    })
+  );
+  return results.filter((r): r is BankPrice => r !== null);
+}
+
 export async function fetchBinanceDepth(): Promise<ExchangeDepth> {
-  const [sellerAds, buyerAds] = await Promise.all([
+  const amount = getReferenceAmountUsdt();
+  const [sellerAds, buyerAds, banks] = await Promise.all([
     getAdsRaw("BUY"),
     getAdsRaw("SELL"),
+    fetchBankPrices(getP2PBanks(), amount),
   ]);
 
   // Lado vendedor (el usuario compra) -> best = mínimo.
@@ -103,9 +135,15 @@ export async function fetchBinanceDepth(): Promise<ExchangeDepth> {
 
   // Precio ejecutable para un monto típico, no el mejor anuncio suelto: el
   // primero del libro suele ser una oferta mínima que no admite el monto.
-  const amount = getReferenceAmountUsdt();
-  const buyPrice = executablePrice(sellerAds, "sellers", amount) || sellers.bestPrice;
-  const sellPrice = executablePrice(buyerAds, "buyers", amount) || buyers.bestPrice;
+  let buyPrice = executablePrice(sellerAds, "sellers", amount) || sellers.bestPrice;
+  let sellPrice = executablePrice(buyerAds, "buyers", amount) || buyers.bestPrice;
+
+  // Con bancos configurados manda el mejor precio entre ellos: se compra por
+  // el banco más barato y se vende por el que más paga.
+  if (banks.length > 0) {
+    buyPrice = Math.min(...banks.map((b) => b.buyPrice));
+    sellPrice = Math.max(...banks.map((b) => b.sellPrice));
+  }
 
   return {
     exchange: "binance",
@@ -118,5 +156,6 @@ export async function fetchBinanceDepth(): Promise<ExchangeDepth> {
     buyVolume: buyers.totalVolume,
     sellVolume: sellers.totalVolume,
     avgPrice: midMarketPrice(buyPrice, sellPrice),
+    ...(banks.length > 0 ? { banks } : {}),
   };
 }

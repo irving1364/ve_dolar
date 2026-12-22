@@ -401,6 +401,48 @@ export default function TimingView() {
         </div>
       )}
 
+      {data.banks && data.banks.length > 0 && (
+        <div>
+          <p className="mb-2 text-[11px] uppercase tracking-[0.12em] text-brand-green/50">Ahora, por banco</p>
+          <div className="overflow-x-auto border-y border-brand-green/10">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-brand-green/10">
+                <tr>
+                  <th className="px-4 py-2.5 font-medium text-brand-green/50">Banco</th>
+                  <th className="px-4 py-2.5 text-right font-medium text-brand-green/50">Comprar</th>
+                  <th className="px-4 py-2.5 text-right font-medium text-brand-green/50">Vender</th>
+                  <th className="px-4 py-2.5 text-right font-medium text-brand-green/50">Diferencial</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-brand-green/10">
+                {data.banks.map((b) => {
+                  const bestBuy = b.buyPrice === Math.min(...data.banks.map((x) => x.buyPrice));
+                  const bestSell = b.sellPrice === Math.max(...data.banks.map((x) => x.sellPrice));
+                  return (
+                    <tr key={b.bank}>
+                      <td className="px-4 py-2.5 text-brand-green">{b.label}</td>
+                      <td className={`px-4 py-2.5 text-right font-mono tabular-nums ${bestBuy ? "text-brand-up" : "text-brand-green"}`}>
+                        {fmtPrice(b.buyPrice)}
+                      </td>
+                      <td className={`px-4 py-2.5 text-right font-mono tabular-nums ${bestSell ? "text-brand-up" : "text-brand-green"}`}>
+                        {fmtPrice(b.sellPrice)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-brand-green/70">
+                        {fmtPct(b.spreadPct).replace("+", "")}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-brand-green/50">
+            En verde, el banco donde sale más barato comprar y el que más paga al vender. Los precios de arriba y todo
+            el análisis usan el mejor de tus bancos en cada lado.
+          </p>
+        </div>
+      )}
+
       {data.strategy && <ReadingPanel strategy={data.strategy} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -423,6 +465,7 @@ export default function TimingView() {
         </div>
         <p className="text-xs text-brand-green/50">
           Precios de Binance para una orden de {data.amountUsdt.toLocaleString("es-VE")} USDT
+          {data.banks && data.banks.length > 0 ? ` por ${data.banks.map((b) => b.label).join(" o ")}` : ""}
         </p>
       </div>
 

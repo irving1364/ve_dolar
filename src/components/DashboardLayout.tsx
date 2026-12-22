@@ -7,6 +7,7 @@ import { useTheme } from "./ThemeProvider";
 import UserMenu from "./UserMenu";
 import SettingsView from "./SettingsView";
 import TimingView from "./TimingView";
+import { bankLabel } from "@/lib/exchanges/types";
 import type { SignalLevel, SignalThresholds } from "@/lib/signals";
 import {
   LineChart,
@@ -491,7 +492,9 @@ function MarketView({
                         ? EXCHANGE_NAMES[r.exchange] ?? r.exchange
                         : r.source === "paralelo"
                           ? "Paralelo"
-                          : r.source.toUpperCase()}
+                          : r.source === "banco" && r.exchange
+                            ? `Binance · ${bankLabel(r.exchange)}`
+                            : r.source.toUpperCase()}
                     </td>
                     <td className="py-1.5 pr-3 text-right font-mono tabular-nums text-brand-green">{fmtNum(r.price)}</td>
                     <td className="py-1.5 pr-3 text-right font-mono tabular-nums text-brand-green/70">{r.buyPrice ? fmtNum(r.buyPrice) : "—"}</td>

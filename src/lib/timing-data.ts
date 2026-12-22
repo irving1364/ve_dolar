@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { analyzeTiming, getVetParts } from "./timing";
 import type { DayType, TimingAnalysis, TimingPoint } from "./timing";
 import { getReferenceAmountUsdt } from "./exchanges/stats";
+import { bankLabel, getP2PBanks } from "./exchanges/types";
 import { analyzeStrategy } from "./strategy";
 import type { OtherExchangeRow, Strategy, StrategyRow } from "./strategy";
 
@@ -31,6 +32,15 @@ export interface TimingNow {
   fetchedAt: string;
 }
 
+export interface BankNow {
+  bank: string;
+  label: string;
+  buyPrice: number;
+  sellPrice: number;
+  /** % que se pierde al comprar y vender al instante por este banco. */
+  spreadPct: number;
+}
+
 export interface TimingData {
   /** Patrón con precios reales de compra y venta de Binance. */
   real: TimingAnalysis;
@@ -39,6 +49,8 @@ export interface TimingData {
   realSince: string;
   amountUsdt: number;
   now: TimingNow | null;
+  /** Precio actual por cada banco configurado (vacío si no hay dato reciente). */
+  banks: BankNow[];
   /** Lectura del momento y reglas probadas contra el histórico. */
   strategy: Strategy;
 }
@@ -49,7 +61,7 @@ function pct(value: number, base: number): number {
 
 export async function loadTimingData(now: Date = new Date()): Promise<TimingData> {
   const since = new Date(now.getTime() - TIMING_WINDOW_MS);
-  const [rows, otherRows] = await Promise.all([
+  const [rows, otherRows, bankRows] = await Promise.all([
     prisma.rate.findMany({
       where: {
         source: "paralelo",
@@ -76,7 +88,29 @@ export async function loadTimingData(now: Date = new Date()): Promise<TimingData
       },
       select: { exchange: true, price: true, fetchedAt: true },
     }),
+    prisma.rate.findMany({
+      where: {
+        source: "banco",
+        fetchedAt: { gte: new Date(now.getTime() - 30 * 60 * 1000) },
+      },
+      select: { exchange: true, buyPrice: true, sellPrice: true, fetchedAt: true },
+      orderBy: { fetchedAt: "desc" },
+    }),
   ]);
+
+  // Último precio de cada banco, en el orden configurado.
+  const banks: BankNow[] = [];
+  for (const bank of getP2PBanks()) {
+    const r = bankRows.find((x) => x.exchange === bank && x.buyPrice && x.sellPrice);
+    if (!r || !r.buyPrice || !r.sellPrice) continue;
+    banks.push({
+      bank,
+      label: bankLabel(bank),
+      buyPrice: r.buyPrice,
+      sellPrice: r.sellPrice,
+      spreadPct: pct(r.buyPrice, r.sellPrice),
+    });
+  }
 
   const realFrom = REAL_PRICES_FROM.getTime();
   const sidesFrom = SIDES_FIXED_FROM.getTime();
@@ -148,5 +182,6 @@ export async function loadTimingData(now: Date = new Date()): Promise<TimingData
     realSince: REAL_PRICES_FROM.toISOString(),
     amountUsdt: getReferenceAmountUsdt(),
     now: current,
+    banks,
   };
 }

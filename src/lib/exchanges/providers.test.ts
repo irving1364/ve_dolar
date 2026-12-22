@@ -20,6 +20,7 @@ function parseBody(init?: RequestInit): Record<string, unknown> {
 afterEach(() => {
   vi.unstubAllGlobals();
   delete process.env.P2P_EXCHANGES;
+  delete process.env.P2P_BANKS;
 });
 
 describe("fetchBinanceDepth", () => {
@@ -74,6 +75,47 @@ describe("fetchBinanceDepth", () => {
     expect(d.buyVolume).toBe(10300); // demanda: volumen de los compradores
     expect(d.sellVolume).toBe(5150); // oferta: volumen de los vendedores
     expect(d.avgPrice).toBe(846);
+  });
+
+  it("sin bancos configurados usa el mercado completo", async () => {
+    process.env.P2P_BANKS = "";
+    const d = await fetchBinanceDepth();
+    expect(d.buyPrice).toBe(852);
+    expect(d.sellPrice).toBe(840);
+    expect(d.banks).toBeUndefined();
+    const withBank = vi.mocked(fetch).mock.calls.filter((c) => parseBody(c[1]).payTypes);
+    expect(withBank.length).toBe(0);
+  });
+
+  it("con bancos compra por el más barato y vende por el que más paga", async () => {
+    process.env.P2P_BANKS = "BancoDeVenezuela, BNCBancoNacional";
+    const byBank: Record<string, { BUY: string; SELL: string }> = {
+      BancoDeVenezuela: { BUY: "1082.8", SELL: "1079.55" },
+      BNCBancoNacional: { BUY: "1088.4", SELL: "1084" },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = parseBody(init);
+        if (Number(body.page ?? 1) > 1) return okResponse({ success: true, data: [] });
+        const side = String(body.tradeType) as "BUY" | "SELL";
+        const payTypes = body.payTypes as string[] | undefined;
+        // Mercado completo: Banesco paga más al vender que cualquiera de mis bancos.
+        const price = payTypes ? byBank[payTypes[0]][side] : side === "BUY" ? "1082.8" : "1086.5";
+        return okResponse({ success: true, data: [{ adv: { price, surplusAmount: "9000" } }] });
+      })
+    );
+
+    const d = await fetchBinanceDepth();
+    expect(d.buyPrice).toBe(1082.8); // Banco de Venezuela
+    expect(d.sellPrice).toBe(1084); // BNC, no los 1086.5 de otro banco
+    expect(d.banks).toEqual([
+      { bank: "BancoDeVenezuela", buyPrice: 1082.8, sellPrice: 1079.55 },
+      { bank: "BNCBancoNacional", buyPrice: 1088.4, sellPrice: 1084 },
+    ]);
+    // Los volúmenes siguen siendo los del mercado completo.
+    expect(d.buyVolume).toBe(9000);
+    expect(d.sellVolume).toBe(9000);
   });
 
   it("envía el body correcto (USDT/VES, merchant, rows 20)", async () => {

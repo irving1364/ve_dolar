@@ -393,6 +393,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         },
       });
 
+      // Precio por banco: fila aparte para poder compararlos en el tiempo.
+      for (const b of depth.banks ?? []) {
+        await prisma.rate.create({
+          data: {
+            source: "banco",
+            exchange: b.bank,
+            price: (b.buyPrice + b.sellPrice) / 2,
+            buyPrice: b.buyPrice,
+            sellPrice: b.sellPrice,
+          },
+        });
+      }
+
       exchangeDepths.push(depth);
       if (exchange === "binance") {
         paraleloPrice = depth.sellPrice || depth.buyPrice || 0;
