@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { MIN_RELIABLE_DAYS } from "@/lib/timing";
 import type { DayType, DayTypeTiming, HourStat } from "@/lib/timing";
 import type { TimingData } from "@/lib/timing-data";
+import type { ConditionReading, RuleResult, Strategy, Verdict } from "@/lib/strategy";
 
 const DAY_TYPE_LABEL: Record<DayType, string> = {
   business: "Días hábiles",
@@ -39,6 +40,160 @@ function pickBasis(data: TimingData, dayType: DayType): { timing: DayTypeTiming;
   const real = data.real[dayType];
   if (real.reliable) return { timing: real, isReal: true };
   return { timing: data.reference[dayType], isReal: false };
+}
+
+const VERDICT_LABEL: Record<Verdict, string> = {
+  buy: "Comprar",
+  sell: "Vender",
+  wait: "Esperar",
+};
+
+const VERDICT_HINT: Record<Verdict, string> = {
+  buy: "Las condiciones apuntan a que el precio sube en las próximas horas.",
+  sell: "Las condiciones apuntan a que el precio baja en las próximas horas.",
+  wait: "Las condiciones no coinciden lo suficiente en una dirección.",
+};
+
+const CONDITION_LABEL: Record<ConditionReading["id"], string> = {
+  hour: "Hora del día",
+  balance: "Peso de los compradores en el volumen",
+  supply: "Oferta publicada, últimas 3 h",
+  others: "Bybit y OKX frente a Binance",
+};
+
+function conditionValue(c: ConditionReading): string {
+  if (c.value === null) return "sin dato";
+  switch (c.id) {
+    case "hour":
+      return `suele estar ${fmtPct(c.value)} frente al promedio del día`;
+    case "balance":
+      return `${fmtPct(c.value, 1).replace("%", "")} puntos frente a su media de 24 h`;
+    default:
+      return fmtPct(c.value);
+  }
+}
+
+function conditionVote(c: ConditionReading): { text: string; className: string } {
+  if (!c.active) return { text: "No vota: sin efecto claro en el histórico", className: "text-brand-green/40" };
+  if (c.vote > 0) return { text: "Apunta a subida", className: "text-brand-up" };
+  if (c.vote < 0) return { text: "Apunta a bajada", className: "text-brand-down" };
+  return { text: "Neutral", className: "text-brand-green/50" };
+}
+
+function ruleLabel(r: RuleResult): string {
+  const buy = hourLabel(r.buyHour);
+  const sell = hourLabel(r.sellHour);
+  switch (r.id) {
+    case "early":
+      return `Comprar temprano (${buy}) y vender a las ${sell}`;
+    case "after-drop":
+      return `Comprar a las ${buy} solo si el precio cayó desde las 07:00, vender a las ${sell}`;
+    case "take-profit":
+      return `Comprar a las ${buy} y vender al ganar 0,4 % (o a las ${sell})`;
+    case "signal":
+      return `Comprar cuando la lectura diga comprar y vender a las ${sell}`;
+    default:
+      return `Comprar a las ${buy} y vender a las ${sell}`;
+  }
+}
+
+function ReadingPanel({ strategy }: { strategy: Strategy }) {
+  const verdict = strategy.verdict;
+  if (!verdict) return null;
+  const tone =
+    verdict === "buy" ? "text-brand-up" : verdict === "sell" ? "text-brand-down" : "text-brand-green";
+  const history = strategy.verdictHistory[verdict];
+
+  return (
+    <div className="border border-brand-green/15 p-4 sm:p-5">
+      <p className="text-[11px] uppercase tracking-[0.12em] text-brand-green/50">Lectura de ahora</p>
+      <p className={`mt-1 font-serif text-3xl ${tone}`}>{VERDICT_LABEL[verdict]}</p>
+      <p className="mt-1 text-sm text-brand-green/70">{VERDICT_HINT[verdict]}</p>
+      {history && (
+        <p className="mt-1 text-xs text-brand-green/50">
+          Las {history.n} veces que la lectura dio esto, el precio cambió en promedio {fmtPct(history.avgPct)} en
+          las 6 h siguientes y subió el {history.upSharePct}% de las veces.
+        </p>
+      )}
+
+      <div className="mt-4 divide-y divide-brand-green/10 border-t border-brand-green/10">
+        {strategy.conditions.map((c) => {
+          const vote = conditionVote(c);
+          return (
+            <div key={c.id} className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[1fr_auto] sm:gap-6">
+              <div>
+                <p className="text-sm text-brand-green">{CONDITION_LABEL[c.id]}</p>
+                <p className="text-xs text-brand-green/50">{conditionValue(c)}</p>
+              </div>
+              <div className="sm:text-right">
+                <p className={`text-sm ${vote.className}`}>{vote.text}</p>
+                {c.active && c.stats && (
+                  <p className="text-xs text-brand-green/40">
+                    así estuvo {c.stats.n} veces: {fmtPct(c.stats.avgPct)} en {c.horizonH} h, subió {c.stats.upSharePct}%
+                  </p>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <p className="mt-3 text-xs leading-relaxed text-brand-green/50">
+        Se necesitan dos condiciones netas en la misma dirección para decir comprar o vender. Los aciertos están
+        medidos sobre los mismos {strategy.days} días con los que se calibra
+        {strategy.basis === "reference" ? ", con el precio de referencia" : ", con precios reales de Binance"}; tómalo
+        como orientación, no como garantía.
+      </p>
+    </div>
+  );
+}
+
+function RulesTable({ strategy }: { strategy: Strategy }) {
+  if (strategy.rules.length === 0) return null;
+  return (
+    <div>
+      <p className="mb-2 text-[11px] uppercase tracking-[0.12em] text-brand-green/50">
+        Reglas probadas día por día (días hábiles)
+      </p>
+      <div className="overflow-x-auto border-y border-brand-green/10">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-brand-green/10">
+            <tr>
+              <th className="px-4 py-3 font-medium text-brand-green/50">Regla</th>
+              <th className="px-4 py-3 text-right font-medium text-brand-green/50">Resultado típico</th>
+              <th className="px-4 py-3 text-right font-medium text-brand-green/50">Días con ganancia</th>
+              <th className="px-4 py-3 text-right font-medium text-brand-green/50">Peor día</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-brand-green/10">
+            {strategy.rules.map((r) => (
+              <tr key={r.id}>
+                <td className="px-4 py-2.5 text-brand-green">{ruleLabel(r)}</td>
+                <td
+                  className={`whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums ${
+                    r.medianPct > 0 ? "text-brand-up" : "text-brand-down"
+                  }`}
+                >
+                  {fmtPct(r.medianPct)}
+                </td>
+                <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums text-brand-green">
+                  {r.wins} de {r.days}
+                </td>
+                <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums text-brand-green">
+                  {fmtPct(r.worstPct)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-xs text-brand-green/50">
+        {strategy.basis === "reference"
+          ? "Calculado con el precio de referencia, sin descontar el diferencial entre comprar y vender. Se recalcula solo con los precios reales de Binance cuando haya suficientes días."
+          : "Calculado con los precios reales de compra y venta de Binance: ya incluye el diferencial."}
+      </p>
+    </div>
+  );
 }
 
 function BestHours({
@@ -246,6 +401,8 @@ export default function TimingView() {
         </div>
       )}
 
+      {data.strategy && <ReadingPanel strategy={data.strategy} />}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex border border-brand-green/15">
           {(["business", "weekend"] as DayType[]).map((t) => (
@@ -346,6 +503,8 @@ export default function TimingView() {
           <HourBars timing={timing} isReal={isReal} currentHour={currentHour} />
         </>
       )}
+
+      {data.strategy && <RulesTable strategy={data.strategy} />}
     </div>
   );
 }

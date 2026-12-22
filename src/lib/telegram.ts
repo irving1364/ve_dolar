@@ -348,7 +348,11 @@ export interface TimingWindowParams {
   isReal: boolean;
   buyPrice: number;
   sellPrice: number;
+  /** Lectura combinada del momento, si se pudo calcular. */
+  verdict?: "buy" | "sell" | "wait" | null;
 }
+
+const VERDICT_TEXT = { buy: "comprar", sell: "vender", wait: "esperar" } as const;
 
 export function buildTimingWindowMessage(p: TimingWindowParams): string {
   const buy = p.kind === "buy";
@@ -361,6 +365,9 @@ export function buildTimingWindowMessage(p: TimingWindowParams): string {
     `${p.sharePct}% de los días (${p.days} días analizados).\n\n` +
     `Comprar ahora: <b>${fmtNum(p.buyPrice)} VES</b>\n` +
     `Vender ahora: <b>${fmtNum(p.sellPrice)} VES</b>` +
+    (p.verdict
+      ? `\nLectura de volumen y otros exchanges: <b>${VERDICT_TEXT[p.verdict]}</b>`
+      : "") +
     (p.isReal
       ? ""
       : `\n\n<i>Patrón preliminar con el precio de referencia; todavía se están acumulando precios reales de Binance.</i>`)

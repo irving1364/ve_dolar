@@ -2,6 +2,8 @@ import { prisma } from "./prisma";
 import { analyzeTiming, getVetParts } from "./timing";
 import type { DayType, TimingAnalysis, TimingPoint } from "./timing";
 import { getReferenceAmountUsdt } from "./exchanges/stats";
+import { analyzeStrategy } from "./strategy";
+import type { OtherExchangeRow, Strategy, StrategyRow } from "./strategy";
 
 /**
  * Primer día completo (hora de Venezuela) con precios de Binance ejecutables
@@ -37,6 +39,8 @@ export interface TimingData {
   realSince: string;
   amountUsdt: number;
   now: TimingNow | null;
+  /** Lectura del momento y reglas probadas contra el histórico. */
+  strategy: Strategy;
 }
 
 function pct(value: number, base: number): number {
@@ -44,26 +48,55 @@ function pct(value: number, base: number): number {
 }
 
 export async function loadTimingData(now: Date = new Date()): Promise<TimingData> {
-  const rows = await prisma.rate.findMany({
-    where: {
-      source: "paralelo",
-      exchange: "binance",
-      price: { gt: 0 },
-      fetchedAt: { gte: new Date(now.getTime() - TIMING_WINDOW_MS) },
-    },
-    select: { price: true, buyPrice: true, sellPrice: true, fetchedAt: true },
-    orderBy: { fetchedAt: "asc" },
-  });
+  const since = new Date(now.getTime() - TIMING_WINDOW_MS);
+  const [rows, otherRows] = await Promise.all([
+    prisma.rate.findMany({
+      where: {
+        source: "paralelo",
+        exchange: "binance",
+        price: { gt: 0 },
+        fetchedAt: { gte: since },
+      },
+      select: {
+        price: true,
+        buyPrice: true,
+        sellPrice: true,
+        buyVolume: true,
+        sellVolume: true,
+        fetchedAt: true,
+      },
+      orderBy: { fetchedAt: "asc" },
+    }),
+    prisma.rate.findMany({
+      where: {
+        source: "paralelo",
+        exchange: { in: ["bybit", "okx"] },
+        price: { gt: 0 },
+        fetchedAt: { gte: since },
+      },
+      select: { exchange: true, price: true, fetchedAt: true },
+    }),
+  ]);
 
   const realFrom = REAL_PRICES_FROM.getTime();
   const sidesFrom = SIDES_FIXED_FROM.getTime();
   const realPoints: TimingPoint[] = [];
   const recentPoints: TimingPoint[] = [];
   const referencePoints: TimingPoint[] = [];
+  const strategyRows: StrategyRow[] = [];
 
   for (const r of rows) {
     const ts = r.fetchedAt.getTime();
     referencePoints.push({ ts, buy: r.price, sell: r.price });
+    strategyRows.push({
+      ts,
+      price: r.price,
+      buy: r.buyPrice,
+      sell: r.sellPrice,
+      // En Binance buyVolume es la demanda (compradores) y sellVolume la oferta.
+      demand: r.buyVolume,
+      supply: r.sellVolume,
+    });
     if (ts >= sidesFrom && r.buyPrice && r.sellPrice) {
       const point = { ts, buy: r.buyPrice, sell: r.sellPrice };
       recentPoints.push(point);
@@ -92,9 +125,26 @@ export async function loadTimingData(now: Date = new Date()): Promise<TimingData
     };
   }
 
+  const others: Record<string, OtherExchangeRow[]> = { bybit: [], okx: [] };
+  for (const r of otherRows) {
+    if (r.exchange && others[r.exchange]) {
+      others[r.exchange].push({ ts: r.fetchedAt.getTime(), price: r.price });
+    }
+  }
+
+  const real = analyzeTiming(realPoints);
+  const reference = analyzeTiming(referencePoints);
+
   return {
-    real: analyzeTiming(realPoints),
-    reference: analyzeTiming(referencePoints),
+    real,
+    reference,
+    strategy: analyzeStrategy({
+      rows: strategyRows,
+      others: Object.values(others),
+      realFrom,
+      timing: { real, reference },
+      now: now.getTime(),
+    }),
     realSince: REAL_PRICES_FROM.toISOString(),
     amountUsdt: getReferenceAmountUsdt(),
     now: current,

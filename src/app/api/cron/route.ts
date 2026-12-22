@@ -164,6 +164,12 @@ async function loadTimingWindow(
   const w = currentWindow(isReal ? data.real : data.reference, now.getTime());
   if (!w) return null;
 
+  // La hora sola no basta: si el volumen y los otros exchanges apuntan en
+  // contra, no se avisa. La clave no se guarda, asi que el aviso puede salir
+  // mas tarde dentro de la misma hora si las condiciones cambian.
+  const { score, verdict } = data.strategy;
+  if (verdict && (w.kind === "buy" ? score < 0 : score > 0)) return null;
+
   const buy = w.kind === "buy";
   return {
     key: `${w.dayKey}:${w.kind}`,
@@ -177,6 +183,7 @@ async function loadTimingWindow(
       isReal,
       buyPrice: depth.buyPrice,
       sellPrice: depth.sellPrice,
+      verdict,
     }),
   };
 }

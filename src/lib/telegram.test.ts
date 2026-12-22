@@ -204,3 +204,21 @@ describe("buildTimingWindowMessage", () => {
     expect(msg).toContain("preliminar");
   });
 });
+
+describe("buildTimingWindowMessage con lectura", () => {
+  it("incluye la lectura combinada cuando existe", () => {
+    const msg = buildTimingWindowMessage({
+      kind: "buy",
+      hour: 13,
+      devPct: -0.3,
+      sharePct: 62,
+      days: 21,
+      businessDay: true,
+      isReal: false,
+      buyPrice: 1077.7,
+      sellPrice: 1076.21,
+      verdict: "wait",
+    });
+    expect(msg).toContain("Lectura de volumen y otros exchanges: <b>esperar</b>");
+  });
+});
