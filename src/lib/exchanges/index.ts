@@ -19,7 +19,7 @@ export type { ExchangeDepth, P2PExchange };
 export { fetchBinanceDepth, fetchBybitDepth, fetchOkxDepth };
 
 export const DEPTH_FETCHERS: Record<P2PExchange, () => Promise<ExchangeDepth>> = {
-  binance: fetchBinanceDepth,
+  binance: () => fetchBinanceDepth(),
   bybit: fetchBybitDepth,
   okx: fetchOkxDepth,
 };

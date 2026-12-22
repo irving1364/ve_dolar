@@ -2,6 +2,15 @@ import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
 import { DEFAULT_THRESHOLDS, parseThresholdUpdate } from "@/lib/signals";
+import { bankLabel, getP2PBanks } from "@/lib/exchanges/types";
+import { isAdminEmail } from "@/lib/admin";
+import {
+  MAX_REFERENCE_AMOUNT_USDT,
+  MIN_REFERENCE_AMOUNT_USDT,
+  isValidReferenceAmount,
+  loadReferenceAmountUsdt,
+  saveReferenceAmountUsdt,
+} from "@/lib/app-config";
 
 export async function GET() {
   try {
@@ -20,7 +29,14 @@ export async function GET() {
       });
     }
 
-    return NextResponse.json({ settings, defaultThresholds: DEFAULT_THRESHOLDS });
+    return NextResponse.json({
+      settings,
+      defaultThresholds: DEFAULT_THRESHOLDS,
+      bankOptions: getP2PBanks().map((bank) => ({ bank, label: bankLabel(bank) })),
+      referenceAmountUsdt: await loadReferenceAmountUsdt(),
+      // Solo el administrador puede cambiar el monto: afecta a toda la app.
+      isAdmin: isAdminEmail(session.user.email),
+    });
   } catch (err) {
     console.error("Error getting settings:", err);
     return NextResponse.json(
@@ -38,7 +54,28 @@ export async function PUT(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { telegramChatId, notifications, timingAlerts } = body;
+    const { telegramChatId, notifications, timingAlerts, bank, referenceAmountUsdt } = body;
+
+    if (bank !== undefined && bank !== null && !getP2PBanks().includes(bank)) {
+      return NextResponse.json({ error: "Banco no disponible" }, { status: 400 });
+    }
+
+    if (referenceAmountUsdt !== undefined) {
+      if (!isAdminEmail(session.user.email)) {
+        return NextResponse.json(
+          { error: "Solo el administrador puede cambiar el monto" },
+          { status: 403 }
+        );
+      }
+      if (!isValidReferenceAmount(referenceAmountUsdt)) {
+        return NextResponse.json(
+          {
+            error: `El monto debe estar entre ${MIN_REFERENCE_AMOUNT_USDT} y ${MAX_REFERENCE_AMOUNT_USDT} USDT`,
+          },
+          { status: 400 }
+        );
+      }
+    }
 
     if (timingAlerts !== undefined && typeof timingAlerts !== "boolean") {
       return NextResponse.json(
@@ -75,6 +112,7 @@ export async function PUT(req: NextRequest) {
         telegramChatId: telegramChatId ?? null,
         notifications: notifications ?? true,
         timingAlerts: timingAlerts ?? false,
+        bank: bank ?? null,
         ...thresholdData,
       },
       update: {
@@ -83,9 +121,14 @@ export async function PUT(req: NextRequest) {
         }),
         ...(notifications !== undefined && { notifications }),
         ...(timingAlerts !== undefined && { timingAlerts }),
+        ...(bank !== undefined && { bank }),
         ...thresholdData,
       },
     });
+
+    if (referenceAmountUsdt !== undefined) {
+      await saveReferenceAmountUsdt(referenceAmountUsdt);
+    }
 
     return NextResponse.json({ settings });
   } catch (err) {

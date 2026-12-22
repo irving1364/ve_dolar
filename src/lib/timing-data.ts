@@ -1,10 +1,12 @@
 import { prisma } from "./prisma";
 import { analyzeTiming, getVetParts } from "./timing";
 import type { DayType, TimingAnalysis, TimingPoint } from "./timing";
-import { getReferenceAmountUsdt } from "./exchanges/stats";
+import { loadReferenceAmountUsdt } from "./app-config";
 import { COMBINED_BANKS, bankLabel, getP2PBanks } from "./exchanges/types";
 import { analyzeStrategy } from "./strategy";
 import type { OtherExchangeRow, Strategy, StrategyRow } from "./strategy";
+import { analyzeCycle, cycleMarginPct } from "./cycle";
+import type { CycleAnalysis } from "./cycle";
 
 /**
  * Primer día completo (hora de Venezuela) con precios de Binance ejecutables
@@ -47,7 +49,27 @@ export interface BankOption {
 }
 
 
+export interface CycleData {
+  /** "reference": usa el precio de referencia como precio de venta. */
+  basis: "real" | "reference";
+  /** Tasa oficial (BCV) más reciente. */
+  officialPrice: number | null;
+  /** Margen de vender ahora lo comprado a la tasa oficial, en %. */
+  nowMarginPct: number | null;
+  banks: { bank: string; label: string; marginPct: number }[];
+  analysis: CycleAnalysis;
+}
+
+/** Datos de "Mejor momento" junto con las series con las que se calcularon. */
+export interface TimingSeries {
+  data: TimingData;
+  realPoints: TimingPoint[];
+  referencePoints: TimingPoint[];
+}
+
 export interface TimingData {
+  /** Comprar dólares en el banco a tasa oficial y venderlos en Binance. */
+  cycle: CycleData;
   /**
    * Banco con el que se calcula todo (compra y venta por el mismo banco).
    * null: se toma el banco más barato para comprar y el que más paga para
@@ -79,6 +101,13 @@ export async function loadTimingData(
   now: Date = new Date(),
   bankParam?: string | null
 ): Promise<TimingData> {
+  return (await loadTimingSeries(now, bankParam)).data;
+}
+
+export async function loadTimingSeries(
+  now: Date = new Date(),
+  bankParam?: string | null
+): Promise<TimingSeries> {
   const since = new Date(now.getTime() - TIMING_WINDOW_MS);
   const configured = getP2PBanks();
   let selected: string | null =
@@ -88,7 +117,7 @@ export async function loadTimingData(
         ? bankParam
         : configured[0] ?? null;
 
-  const [rows, otherRows, bankRows, bankHistory] = await Promise.all([
+  const [rows, otherRows, bankRows, bankHistory, officialRows] = await Promise.all([
     prisma.rate.findMany({
       where: {
         source: "paralelo",
@@ -136,6 +165,11 @@ export async function loadTimingData(
           orderBy: { fetchedAt: "asc" },
         })
       : Promise.resolve([]),
+    prisma.rate.findMany({
+      where: { source: "bcv", price: { gt: 0 }, fetchedAt: { gte: since } },
+      select: { price: true, fetchedAt: true },
+      orderBy: { fetchedAt: "asc" },
+    }),
   ]);
 
   // Sin historia de ese banco no hay nada que analizar: se usa el combinado.
@@ -238,7 +272,29 @@ export async function loadTimingData(
   const real = analyzeTiming(realPoints);
   const reference = analyzeTiming(referencePoints);
 
-  return {
+  // Ciclo del banco: precio de venta frente a la tasa oficial de cada momento.
+  const official = officialRows.map((r) => ({ ts: r.fetchedAt.getTime(), price: r.price }));
+  const officialPrice = official.length ? official[official.length - 1].price : null;
+  const cycleBasis = real.business.reliable ? "real" : "reference";
+  const cycle: CycleData = {
+    basis: cycleBasis,
+    officialPrice,
+    nowMarginPct:
+      current && officialPrice ? cycleMarginPct(current.sellPrice, officialPrice) : null,
+    banks: officialPrice
+      ? banks.flatMap((b) => {
+          const marginPct = cycleMarginPct(b.sellPrice, officialPrice);
+          return marginPct === null ? [] : [{ bank: b.bank, label: b.label, marginPct }];
+        })
+      : [],
+    analysis: analyzeCycle(
+      cycleBasis === "real" ? realPoints : referencePoints,
+      official
+    ),
+  };
+
+  const data: TimingData = {
+    cycle,
     real,
     reference,
     strategy: analyzeStrategy({
@@ -249,10 +305,11 @@ export async function loadTimingData(
       now: now.getTime(),
     }),
     realSince: REAL_PRICES_FROM.toISOString(),
-    amountUsdt: getReferenceAmountUsdt(),
+    amountUsdt: await loadReferenceAmountUsdt(),
     now: current,
     banks,
     bank: selected,
     bankOptions: configured.map((bank) => ({ bank, label: bankLabel(bank) })),
   };
+  return { data, realPoints, referencePoints };
 }

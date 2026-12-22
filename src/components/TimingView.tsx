@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { MIN_RELIABLE_DAYS } from "@/lib/timing";
 import type { DayType, DayTypeTiming, HourStat } from "@/lib/timing";
 import { COMBINED_BANKS } from "@/lib/exchanges/types";
-import type { TimingData } from "@/lib/timing-data";
+import type { CycleData, TimingData } from "@/lib/timing-data";
 import type { ConditionReading, RuleResult, Strategy, Verdict } from "@/lib/strategy";
 
 const DAY_TYPE_LABEL: Record<DayType, string> = {
@@ -199,6 +199,81 @@ function RulesTable({ strategy }: { strategy: Strategy }) {
   );
 }
 
+function CyclePanel({ cycle, bankLabel }: { cycle: CycleData; bankLabel: string | null }) {
+  if (cycle.officialPrice === null) return null;
+  const { analysis } = cycle;
+  const best = analysis.bestHours
+    .map((h) => analysis.hours.find((x) => x.hour === h))
+    .filter((h): h is NonNullable<typeof h> => !!h);
+
+  return (
+    <div>
+      <p className="mb-2 text-[11px] uppercase tracking-[0.12em] text-brand-green/50">
+        Ciclo del banco: comprar a tasa oficial y vender en Binance
+      </p>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 border-y border-brand-green/10 py-4 sm:grid-cols-4">
+        <div>
+          <p className="font-mono text-lg tabular-nums text-brand-green">{fmtPrice(cycle.officialPrice)}</p>
+          <p className="text-xs text-brand-green/40">tasa oficial (BCV)</p>
+        </div>
+        {cycle.banks.length > 0 ? (
+          cycle.banks.map((b) => (
+            <div key={b.bank}>
+              <p className={`font-mono text-lg tabular-nums ${b.marginPct > 0 ? "text-brand-up" : "text-brand-down"}`}>
+                {fmtPct(b.marginPct)}
+              </p>
+              <p className="text-xs text-brand-green/40">margen ahora vendiendo por {b.label}</p>
+            </div>
+          ))
+        ) : cycle.nowMarginPct !== null ? (
+          <div>
+            <p className={`font-mono text-lg tabular-nums ${cycle.nowMarginPct > 0 ? "text-brand-up" : "text-brand-down"}`}>
+              {fmtPct(cycle.nowMarginPct)}
+            </p>
+            <p className="text-xs text-brand-green/40">margen ahora</p>
+          </div>
+        ) : null}
+        {analysis.avgMarginPct !== null && (
+          <div>
+            <p className="font-mono text-lg tabular-nums text-brand-green">{fmtPct(analysis.avgMarginPct)}</p>
+            <p className="text-xs text-brand-green/40">margen promedio en {analysis.days} días hábiles</p>
+          </div>
+        )}
+      </div>
+
+      {best.length > 0 && (
+        <div className="divide-y divide-brand-green/10 border-b border-brand-green/10">
+          {best.map((h, i) => (
+            <div key={h.hour} className="flex items-center justify-between py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="w-5 font-mono text-xs text-brand-green/40">{i + 1}</span>
+                <span className="text-sm font-medium text-brand-green">{hourLabel(h.hour)}</span>
+              </div>
+              <div className="text-right">
+                <p className="font-mono text-sm font-medium tabular-nums text-brand-green">{fmtPct(h.marginPct)}</p>
+                <p className="text-xs text-brand-green/40">
+                  {fmtPct(h.vsDayPct).replace("%", " pts")} frente al promedio de su día · {h.days} días
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <p className="mt-2 text-xs leading-relaxed text-brand-green/50">
+        {best.length > 0
+          ? "Arriba, las horas en que vender suele dejar más margen sobre la tasa oficial. "
+          : "Todavía no hay días hábiles suficientes para decir a qué hora el margen es mayor. "}
+        Es un margen bruto: no descuenta comisiones del banco ni lo que cueste llevar los dólares a Binance, y no
+        dice a qué hora el banco vende divisas.{" "}
+        {cycle.basis === "real"
+          ? `Calculado con el precio real de venta${bankLabel ? ` por ${bankLabel}` : ""}.`
+          : "Las horas usan el precio de referencia hasta que haya suficientes días con precios reales."}
+      </p>
+    </div>
+  );
+}
+
 function BestHours({
   title,
   hours,
@@ -331,7 +406,24 @@ export default function TimingView() {
   const [bank, setBank] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
-    setBank(window.localStorage.getItem(BANK_STORAGE_KEY));
+    const saved = window.localStorage.getItem(BANK_STORAGE_KEY);
+    if (saved) {
+      setBank(saved);
+      return;
+    }
+    // Sin elección en este navegador: el banco guardado en Ajustes, si hay sesión.
+    let cancelled = false;
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled) setBank(d?.settings?.bank ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setBank(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const chooseBank = (value: string) => {
@@ -602,6 +694,8 @@ export default function TimingView() {
       )}
 
       {data.strategy && <RulesTable strategy={data.strategy} />}
+
+      {data.cycle && <CyclePanel cycle={data.cycle} bankLabel={selectedBankLabel} />}
     </div>
   );
 }

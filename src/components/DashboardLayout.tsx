@@ -7,6 +7,7 @@ import { useTheme } from "./ThemeProvider";
 import UserMenu from "./UserMenu";
 import SettingsView from "./SettingsView";
 import TimingView from "./TimingView";
+import TradePerformance from "./TradePerformance";
 import { BANK_LABELS, DEFAULT_P2P_BANKS, bankLabel } from "@/lib/exchanges/types";
 import { exitPrice, targetFromGain, targetReached } from "@/lib/trades";
 import type { BankNow } from "@/lib/timing-data";
@@ -1275,6 +1276,13 @@ export default function DashboardLayout({
                   <div>
                     <h2 className="mb-4 text-xl font-semibold text-brand-green">Trade Tracker</h2>
                     <LoginPrompt />
+                  </div>
+                )}
+
+                {isAuthenticated && (
+                  <div>
+                    <h2 className="mb-4 text-xl font-semibold text-brand-green">Tus resultados frente a la regla</h2>
+                    <TradePerformance refreshKey={trades.filter((t) => t.status === "closed").length} />
                   </div>
                 )}
 

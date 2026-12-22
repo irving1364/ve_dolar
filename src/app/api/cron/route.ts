@@ -18,13 +18,22 @@ import {
   buildDailySummaryMessage,
   buildTimingWindowMessage,
   buildDayPlanMessage,
+  buildCollectionAlertMessage,
 } from "@/lib/telegram";
 import { currentWindow, getVetParts } from "@/lib/timing";
 import { loadTimingData } from "@/lib/timing-data";
 import type { TimingData } from "@/lib/timing-data";
 import { exitPrice, targetReached } from "@/lib/trades";
 import type { ExitMarket } from "@/lib/trades";
-import { bankLabel } from "@/lib/exchanges/types";
+import { bankLabel, getP2PBanks } from "@/lib/exchanges/types";
+import { fetchBinanceDepth } from "@/lib/exchanges";
+import {
+  getConfigValue,
+  loadReferenceAmountUsdt,
+  setConfigValue,
+} from "@/lib/app-config";
+import { healthEvent } from "@/lib/health";
+import { ADMIN_EMAIL } from "@/lib/admin";
 import { computeBestHours } from "@/lib/analysis";
 import type { BestHours } from "@/lib/analysis";
 import type { MarketStats } from "@/lib/telegram";
@@ -244,6 +253,38 @@ function buildDayPlan(data: TimingData, now: Date): DayPlan | null {
   };
 }
 
+const STALE_ALERT_KEY = "lastStaleAlertAt";
+
+/**
+ * Avisa al administrador si la recoleccion de Binance lleva rato caida, y otra
+ * vez cuando vuelve. Si no corre ningun disparador del cron no hay quien
+ * avise: en ese caso el aviso llega al volver, con el tamaño del hueco.
+ */
+async function reportCollectionHealth(
+  lastRecordAt: Date | null,
+  savedNow: boolean
+): Promise<void> {
+  const now = Date.now();
+  const lastAlertRaw = Number(await getConfigValue(STALE_ALERT_KEY));
+  const event = healthEvent({
+    now,
+    lastRecordAt: lastRecordAt ? lastRecordAt.getTime() : null,
+    savedNow,
+    lastAlertAt: lastAlertRaw > 0 ? lastAlertRaw : null,
+  });
+  if (!event) return;
+
+  const admin = await prisma.user.findUnique({
+    where: { email: ADMIN_EMAIL },
+    select: { settings: { select: { telegramChatId: true } } },
+  });
+  const chatId = admin?.settings?.telegramChatId;
+  if (chatId) {
+    await sendTelegram(chatId, buildCollectionAlertMessage(event.kind, event.gapMinutes));
+  }
+  await setConfigValue(STALE_ALERT_KEY, event.kind === "down" ? String(now) : "0");
+}
+
 type UserSignalSettings = {
   userId: string;
   buyPct: number;
@@ -432,10 +473,23 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     binancePrice = lastValid?.price ?? 0;
   }
 
+  // Ultimo registro de Binance antes de esta pasada, para detectar huecos.
+  const previousBinance = await prisma.rate
+    .findFirst({
+      where: { source: "paralelo", exchange: "binance" },
+      orderBy: { fetchedAt: "desc" },
+      select: { fetchedAt: true },
+    })
+    .catch(() => null);
+
+  const referenceAmount = await loadReferenceAmountUsdt();
   const enabledExchanges = getEnabledExchanges();
   for (const exchange of enabledExchanges) {
     try {
-      const depth = await DEPTH_FETCHERS[exchange]();
+      const depth =
+        exchange === "binance"
+          ? await fetchBinanceDepth(referenceAmount)
+          : await DEPTH_FETCHERS[exchange]();
       const ref = referencePrice > 0 ? referencePrice : depth.avgPrice;
       if (!validateDepth(depth, ref)) {
         throw new Error(`Depth inválida para ${exchange}`);
@@ -479,6 +533,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       console.error(`Failed to fetch ${exchange}:`, err);
       results.push({ source: `paralelo-${exchange}`, status: "error" });
     }
+  }
+
+  if (enabledExchanges.includes("binance")) {
+    await reportCollectionHealth(
+      previousBinance?.fetchedAt ?? null,
+      exchangeDepths.some((d) => d.exchange === "binance")
+    ).catch((err) => console.warn("Collection health check failed:", err));
   }
 
   // Step 2.5: Aperturas de bancos — best-effort, no bloquea el cron.
@@ -568,21 +629,39 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
       const binanceDepth = exchangeDepths.find((d) => d.exchange === "binance");
 
-      // El patron por hora solo se calcula si alguien pidio esos avisos.
+      // El patron por hora se calcula una vez por banco, y solo para los
+      // bancos de quienes pidieron esos avisos.
       const timingNow = new Date();
-      const timingData = usersWithTelegram.some((u) => u.timingAlerts)
-        ? await loadTimingData(timingNow).catch((err) => {
-            console.warn("Timing data failed:", err);
-            return null;
-          })
-        : null;
-      const timingWindow = timingData
-        ? buildTimingWindow(timingData, binanceDepth, timingNow)
-        : null;
-      const dayPlan = timingData ? buildDayPlan(timingData, timingNow) : null;
+      const configuredBanks = getP2PBanks();
+      const timingByBank = new Map<
+        string,
+        Promise<{ window: TimingWindow | null; plan: DayPlan | null } | null>
+      >();
+      const timingFor = (bank: string | null) => {
+        const key = bank && configuredBanks.includes(bank) ? bank : "";
+        let entry = timingByBank.get(key);
+        if (!entry) {
+          entry = loadTimingData(timingNow, key || null)
+            .then((data) => ({
+              window: buildTimingWindow(data, binanceDepth, timingNow),
+              plan: buildDayPlan(data, timingNow),
+            }))
+            .catch((err) => {
+              console.warn("Timing data failed:", err);
+              return null;
+            });
+          timingByBank.set(key, entry);
+        }
+        return entry;
+      };
 
       for (const userSettings of usersWithTelegram) {
         const chatId = userSettings.telegramChatId!;
+        const timing = userSettings.timingAlerts
+          ? await timingFor(userSettings.bank)
+          : null;
+        const timingWindow = timing?.window ?? null;
+        const dayPlan = timing?.plan ?? null;
 
         try {
           if (

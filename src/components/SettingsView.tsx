@@ -68,6 +68,11 @@ export default function SettingsView({
   const [telegramChatId, setTelegramChatId] = useState("");
   const [notifications, setNotifications] = useState(true);
   const [timingAlerts, setTimingAlerts] = useState(false);
+  const [bank, setBank] = useState("");
+  const [bankOptions, setBankOptions] = useState<{ bank: string; label: string }[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [amount, setAmount] = useState("");
+  const [savedAmount, setSavedAmount] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [message, setMessage] = useState<{
@@ -95,6 +100,7 @@ export default function SettingsView({
           setTelegramChatId(data.settings.telegramChatId ?? "");
           setNotifications(data.settings.notifications ?? true);
           setTimingAlerts(data.settings.timingAlerts ?? false);
+          setBank(data.settings.bank ?? "");
           setThresholds(
             toForm({
               buyPct: data.settings.buyPct ?? DEFAULT_THRESHOLDS.buyPct,
@@ -103,6 +109,12 @@ export default function SettingsView({
               strongSellPct: data.settings.strongSellPct ?? DEFAULT_THRESHOLDS.strongSellPct,
             })
           );
+        }
+        setBankOptions(data.bankOptions ?? []);
+        setIsAdmin(!!data.isAdmin);
+        if (typeof data.referenceAmountUsdt === "number") {
+          setAmount(String(data.referenceAmountUsdt));
+          setSavedAmount(data.referenceAmountUsdt);
         }
       })
       .catch(() => {});
@@ -163,6 +175,8 @@ export default function SettingsView({
   };
 
   const saveSettings = async () => {
+    const amountValue = Number(amount.replace(",", "."));
+    const amountChanged = isAdmin && amount !== "" && amountValue !== savedAmount;
     setSaving(true);
     setMessage(null);
     try {
@@ -173,9 +187,14 @@ export default function SettingsView({
           telegramChatId: telegramChatId || null,
           notifications,
           timingAlerts,
+          bank: bank || null,
+          ...(amountChanged ? { referenceAmountUsdt: amountValue } : {}),
         }),
       });
       if (res.ok) {
+        if (amountChanged) setSavedAmount(amountValue);
+        // La vista "Mejor momento" arranca con el banco guardado aquí.
+        if (bank) window.localStorage.setItem("timingBank", bank);
         setMessage({ type: "success", text: "Configuración guardada" });
       } else {
         const data = await res.json();
@@ -365,6 +384,51 @@ export default function SettingsView({
               />
             </button>
           </div>
+
+          {bankOptions.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-brand-green/10 p-4">
+              <div>
+                <p className="text-sm font-medium text-brand-green">Tu banco en Binance</p>
+                <p className="text-xs text-brand-green/40">
+                  Los avisos y el plan del día usan los precios de comprar y vender por este banco
+                </p>
+              </div>
+              <select
+                value={bank}
+                onChange={(e) => setBank(e.target.value)}
+                aria-label="Tu banco en Binance"
+                className="rounded-none border border-brand-green/10 bg-transparent px-3 py-2 text-sm text-brand-green"
+              >
+                <option value="">{bankOptions[0].label} (por defecto)</option>
+                {bankOptions.map((b) => (
+                  <option key={b.bank} value={b.bank}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {isAdmin && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-brand-green/10 p-4">
+              <div className="max-w-md">
+                <p className="text-sm font-medium text-brand-green">Monto típico por operación (USDT)</p>
+                <p className="text-xs text-brand-green/40">
+                  Los precios de Binance se calculan para una orden de este tamaño. Vale para toda la app y
+                  cambiarlo corta la comparación con los precios guardados antes.
+                </p>
+              </div>
+              <input
+                type="number"
+                min="50"
+                step="50"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                aria-label="Monto típico por operación en USDT"
+                className="w-32 rounded-none border border-brand-green/10 bg-transparent px-3 py-2 text-right font-mono text-sm text-brand-green"
+              />
+            </div>
+          )}
 
           {message && (
             <div

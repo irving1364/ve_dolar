@@ -76,9 +76,18 @@ model UserSettings {
   timingAlerts      Boolean   @default(false)
   lastTimingAlertKey String?
   // Dia (AAAA-MM-DD, hora de Venezuela) del ultimo plan y resumen enviados.
+  // Banco con el que opera en Binance: define el patron y los precios de sus avisos.
+  bank              String?
   lastPlanDay       String?
   lastDailySummaryDay String?
   updatedAt         DateTime  @updatedAt
+}
+
+// Ajustes de toda la aplicacion (clave / valor), p. ej. el monto de referencia.
+model AppConfig {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }
 
 model Rate {

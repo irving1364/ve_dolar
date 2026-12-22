@@ -11,6 +11,33 @@ export interface AdEntry {
   /** Límites por orden en moneda local (VES), si el exchange los informa. */
   minFiat?: number;
   maxFiat?: number;
+  /** Reputación del anunciante, si el exchange la informa. */
+  monthOrders?: number;
+  /** Tasa de órdenes completadas en el mes, de 0 a 1. */
+  finishRate?: number;
+}
+
+/** Mínimos del anunciante para tomar su precio como uno que se aceptaría. */
+export const DEFAULT_MIN_MONTH_ORDERS = 100;
+export const DEFAULT_MIN_FINISH_RATE = 0.95;
+
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const n = Number(raw);
+  return isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/**
+ * Descarta anunciantes con pocas órdenes en el mes o que dejan muchas sin
+ * completar. Un anuncio sin datos de reputación se acepta (otros exchanges).
+ */
+export function isReputable(e: AdEntry): boolean {
+  const minOrders = envNumber("P2P_MIN_MONTH_ORDERS", DEFAULT_MIN_MONTH_ORDERS);
+  const minFinish = envNumber("P2P_MIN_FINISH_RATE", DEFAULT_MIN_FINISH_RATE);
+  if (e.monthOrders !== undefined && e.monthOrders < minOrders) return false;
+  if (e.finishRate !== undefined && e.finishRate < minFinish) return false;
+  return true;
 }
 
 /** Monto típico (USDT) con el que se calcula el precio ejecutable. */
@@ -56,6 +83,7 @@ export function executablePrice(
     .sort((a, b) => (side === "sellers" ? a.price - b.price : b.price - a.price));
 
   const fits = inBand.find((e) => {
+    if (!isReputable(e)) return false;
     const fiat = amountUsdt * e.price;
     if (e.amount < amountUsdt) return false;
     if (e.minFiat !== undefined && isFinite(e.minFiat) && fiat < e.minFiat) return false;

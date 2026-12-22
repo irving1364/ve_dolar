@@ -486,3 +486,29 @@ export function buildDayPlanMessage(p: DayPlanParams): string {
   );
   return lines.join("\n");
 }
+
+function fmtGap(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+/** Aviso al administrador sobre huecos en la recolección de precios. */
+export function buildCollectionAlertMessage(
+  kind: "down" | "recovered",
+  gapMinutes: number
+): string {
+  if (kind === "down") {
+    return (
+      `<b>⚠️ Sin datos de Binance</b>\n` +
+      `Hace <b>${fmtGap(gapMinutes)}</b> que no se guarda un precio de Binance. ` +
+      `El patrón por hora y los avisos quedan con un hueco mientras dure.\n\n` +
+      `Avisaré cuando vuelva. Si sigue caído, este mensaje se repite cada 6 h.`
+    );
+  }
+  return (
+    `<b>✅ Recolección restablecida</b>\n` +
+    `Volvieron a guardarse precios de Binance. El hueco fue de <b>${fmtGap(gapMinutes)}</b>.`
+  );
+}

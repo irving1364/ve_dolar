@@ -17,6 +17,10 @@ export interface BinanceAd {
     dynamicMaxSingleTransAmount?: string;
     isTradable?: boolean;
   };
+  advertiser?: {
+    monthOrderCount?: number;
+    monthFinishRate?: number;
+  };
 }
 
 export interface BinanceResponse {
@@ -82,6 +86,14 @@ async function getAdsRaw(
         amount: parseFloat(ad.adv.surplusAmount),
         minFiat: isFinite(minFiat) ? minFiat : undefined,
         maxFiat: isFinite(maxFiat) ? maxFiat : undefined,
+        monthOrders:
+          typeof ad.advertiser?.monthOrderCount === "number"
+            ? ad.advertiser.monthOrderCount
+            : undefined,
+        finishRate:
+          typeof ad.advertiser?.monthFinishRate === "number"
+            ? ad.advertiser.monthFinishRate
+            : undefined,
       });
     }
 
@@ -120,8 +132,10 @@ async function fetchBankPrices(banks: string[], amount: number): Promise<BankPri
   return results.filter((r): r is BankPrice => r !== null);
 }
 
-export async function fetchBinanceDepth(): Promise<ExchangeDepth> {
-  const amount = getReferenceAmountUsdt();
+/** `amountUsdt`: monto de la orden típica; por defecto, el de entorno. */
+export async function fetchBinanceDepth(amountUsdt?: number): Promise<ExchangeDepth> {
+  const amount =
+    amountUsdt !== undefined && amountUsdt > 0 ? amountUsdt : getReferenceAmountUsdt();
   const [sellerAds, buyerAds, banks] = await Promise.all([
     getAdsRaw("BUY"),
     getAdsRaw("SELL"),

@@ -4,6 +4,7 @@ import {
   weightedAvg,
   midMarketPrice,
   executablePrice,
+  isReputable,
 } from "./stats";
 
 describe("executablePrice", () => {
@@ -132,5 +133,34 @@ describe("midMarketPrice", () => {
     expect(midMarketPrice(0, 860)).toBe(860);
     expect(midMarketPrice(840, 0)).toBe(840);
     expect(midMarketPrice(0, 0)).toBe(0);
+  });
+});
+
+describe("executablePrice y reputación del anunciante", () => {
+  const sellers = [
+    // Mejor precio, pero casi sin órdenes en el mes.
+    { price: 1080, amount: 5000, monthOrders: 12, finishRate: 0.99 },
+    // Completa pocas de sus órdenes.
+    { price: 1081, amount: 5000, monthOrders: 900, finishRate: 0.8 },
+    { price: 1083, amount: 5000, monthOrders: 900, finishRate: 0.99 },
+    { price: 1084, amount: 5000 },
+  ];
+
+  it("salta anunciantes con pocas órdenes o baja tasa de completado", () => {
+    expect(executablePrice(sellers, "sellers", 3000)).toBe(1083);
+  });
+
+  it("acepta anuncios sin datos de reputación", () => {
+    expect(executablePrice([{ price: 1084, amount: 5000 }], "sellers", 3000)).toBe(1084);
+  });
+
+  it("isReputable respeta los mínimos por variable de entorno", () => {
+    process.env.P2P_MIN_MONTH_ORDERS = "10";
+    try {
+      expect(isReputable({ price: 1, amount: 1, monthOrders: 12, finishRate: 0.99 })).toBe(true);
+    } finally {
+      delete process.env.P2P_MIN_MONTH_ORDERS;
+    }
+    expect(isReputable({ price: 1, amount: 1, monthOrders: 12, finishRate: 0.99 })).toBe(false);
   });
 });
